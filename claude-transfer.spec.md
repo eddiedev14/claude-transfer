@@ -50,7 +50,7 @@ El repositorio será **público en GitHub**. Por eso la herramienta es genérica
 | Divergencia | Si el repo en el destino tiene trabajo que el origen no tiene, se marca ⚠️ y **se salta**. Se puede forzar con confirmación explícita + backup. |
 | Dependencias | Tras copiar repos, Ferry **ofrece reinstalar dependencias** según los lockfiles detectados. |
 | Skills | Copiar archivos con rsync **conservando symlinks**, incluido `~/.agents/` (CLI `skills` de terceros y su lockfile). Excluir `synced/`. |
-| Plugins | **Reinstalar vía CLI de `claude`** (`plugin marketplace add`, `plugin install -y`, `enable`/`disable`). Los marketplaces de ruta local se copian por rsync. |
+| Plugins | **Reinstalar vía CLI de `claude`** (`plugin marketplace add`, `plugin install`, `enable`/`disable`). Los marketplaces de ruta local se copian por rsync. |
 | MCP | Solo servidores de **scope usuario**, **sin secretos** (valores de `env` y `headers` vaciados). Se escriben con `claude mcp add-json -s user`. |
 | Licencia / docs | MIT. `README.md` en español + `README.en.md` en inglés. |
 
@@ -71,7 +71,7 @@ Verificado en Claude Code 2.1.337 (instalador nativo) sobre Linux. **El formato 
 | `~/.claude/skills/synced/<org>_<user>/` | Skills sincronizadas por claude.ai | **No** |
 | `~/.agents/skills/`, `~/.agents/.skill-lock.json` | Contenido real gestionado por el CLI `skills` de terceros. El lock (v3) se indexa por nombre de skill con `source`, `sourceType`, `sourceUrl`, `commit`, `skillPath`, `skillFolderHash`… | Sí (Skills), solo entradas seleccionadas |
 | `~/.claude/plugins/known_marketplaces.json` | `{ "<mkt>": { "source": {"source":"github","repo":"owner/repo"}, "installLocation": "<ruta absoluta>", "lastUpdated": "<ISO>" } }` | Se lee (Plugins) |
-| `~/.claude/plugins/installed_plugins.json`, `~/.claude/plugins/cache/` | Plugins instalados. **Esquema NO verificado** (la máquina inspeccionada no tenía plugins de marketplace) | Se lee (Plugins). Ver §9 riesgo R1 |
+| `~/.claude/plugins/installed_plugins.json`, `~/.claude/plugins/cache/` | Plugins instalados. Esquema verificado en 2.1.337 (ver §3.5) | Se lee (Plugins) |
 | `~/.claude/plugins/marketplaces/<mkt>/` | Copia del marketplace (no es clon git) | No directamente; la recrea el CLI |
 | `~/.claude.json` (permisos 600) | Estado global: `projects` (clave = **ruta absoluta**), `mcpServers` (scope usuario), `oauthAccount`, `userID`, `machineID`, cachés… | Solo se **leen** `projects` (claves) y `mcpServers` (redactados). Nunca se copia el archivo. |
 | `~/.claude/projects/<dir-codificado>/` | Datos por proyecto: `<sessionId>.jsonl`, `<sessionId>/subagents/agent-*.jsonl` + `.meta.json`, `<sessionId>/tool-results/*.txt`, `memory/` (`MEMORY.md` + archivos `.md` con frontmatter) | Sí (Codebases): sesiones + subagentes + tool-results + memoria |
@@ -109,11 +109,21 @@ Las rutas aparecen como valores, como claves de objeto y **embebidas dentro de t
   - `claude --version`
   - `claude plugin list --json`
   - `claude plugin marketplace list|add <source> [--json]`
-  - `claude plugin install <plugin>@<mkt> -s user -y [--json]`
+  - `claude plugin install <plugin>@<mkt> -s user [--json] [--accept-command <sha256>]` (sin `-y`: ver §7.3)
+  - `claude plugin marketplace list --json`
   - `claude plugin enable|disable <plugin>@<mkt> -s user [--json]`
   - `claude mcp list`, `claude mcp get <name>`
   - `claude mcp add-json -s user <name> -` (JSON por stdin)
 - `claude` puede no estar en el `PATH` de una sesión SSH no interactiva. **En el origen no se invoca `claude`**: todo se obtiene leyendo archivos con el script de inventario (§5.2). En el destino se resuelve con `which claude` y, como alternativa, `~/.local/bin/claude`.
+
+### 3.5 Plugins (verificado en Claude Code 2.1.337)
+
+- `installed_plugins.json`: `{ "version": 2, "plugins": { "<plugin>@<mkt>": [ { "scope", "installPath", "version", "installedAt", "lastUpdated", "gitCommitSha" } ] } }`. Cada plugin es un **arreglo** con una entrada por scope. Solo se consideran las de `scope: "user"`.
+- `settings.json` → `enabledPlugins`: `{ "<plugin>@<mkt>": true|false }`.
+- `known_marketplaces.json`: `{ "<mkt>": { "source": { "source": "github", "repo": "owner/repo" }, "installLocation", "lastUpdated" } }`. Solo se verificó `source: "github"`.
+- `claude plugin marketplace list --json`: arreglo **plano** `[ { "name", "source", "repo", "installLocation" } ]`, distinto del formato anidado de arriba.
+- `claude plugin list --json`: incluye plugins `@builtin` (versión `"unknown"`) y de `scope: "managed"`; ambos se ignoran. Algunos plugins traen `hasUserConfig: true`: esa configuración de usuario no se transfiere.
+- Flags: `install` acepta `-s/--scope`, `--json`, `-y/--yes` y `--accept-command <sha256>`; `enable|disable` aceptan `-s` y `--json`; `marketplace add` acepta `--json`, `--scope` y `--claudeai`.
 
 ## 4. Experiencia de usuario
 
@@ -349,7 +359,7 @@ Solo lectura. Compara el inventario del origen con el del destino y muestra una 
 
 ### 7.3 Plugins (`sync plugins`)
 
-1. Se leen del inventario `known_marketplaces.json`, `installed_plugins.json` y `enabledPlugins` del origen. El parser es tolerante: si el esquema no coincide con lo esperado, se avisa y se ofrece como alternativa `claude plugin list --json` **en el destino** tras agregar los marketplaces. Ver R1.
+1. Se leen del inventario `known_marketplaces.json`, `installed_plugins.json` y `enabledPlugins` del origen. El esquema está verificado (§3.5). El parser sigue siendo tolerante: si el formato de `installed_plugins.json` no se reconoce, se aborta con aviso y no se adivina qué instalar.
 2. Solo se consideran **plugins de scope usuario**. Los `@builtin` se ignoran.
 3. Plan:
    1. Marketplaces faltantes en el destino (comparados contra `claude plugin marketplace list --json` del destino).
@@ -360,8 +370,9 @@ Solo lectura. Compara el inventario del origen con el del destino y muestra una 
       - Si `source` es github, git o url → `claude plugin marketplace add <owner/repo|url>`.
       - Si es una ruta local → rsync del directorio a la ruta traducida y luego `marketplace add <ruta>`.
       - Si es un marketplace de organización sincronizado por claude.ai → se salta con la nota "lo trae tu cuenta".
-   2. **Instalación**: `claude plugin install <p>@<mkt> -s user -y --json`.
-      - Si el marketplace declara un comando que exige aceptación, se muestra al usuario (texto y sha256) y se pide confirmación explícita antes de usar `-y` o `--accept-command`. En `--yes` se omite ese plugin, salvo que se use `--force`.
+   2. **Instalación**: `claude plugin install <p>@<mkt> -s user --json`, sin `-y`.
+      - Si el marketplace declara un comando que exige aceptación, el CLI rechaza la instalación e informa `shownCommand.sha256`. Se muestra al usuario el comando y su sha256 y se pide confirmación explícita; solo entonces se reintenta con `--accept-command <sha256>`, que vale únicamente para ese comando. En `--yes` se omite ese plugin, salvo que se use `--force` (que acepta con el mismo `--accept-command`). Nunca se pasa `-y`.
+      - Los plugins ya instalados con otra versión no se actualizan: se informan como `skip`.
    3. **Habilitación**: `claude plugin enable|disable … -s user` para que coincida con `enabledPlugins` del origen.
 5. Cada comando con timeout de 120 s. Los errores por plugin no abortan el resto y se reportan en el resumen.
 
@@ -532,7 +543,7 @@ rsync -a --info=progress2 --partial \
 
 | ID | Riesgo | Mitigación |
 |---|---|---|
-| R1 | El esquema de `installed_plugins.json` y `enabledPlugins` no se verificó (la máquina inspeccionada no tenía plugins de marketplace). | Antes de implementar §7.3, inspeccionar un `~/.claude/plugins/` con plugins instalados (en la laptop) y ajustar el parser y los fixtures. Parser tolerante con alternativa `claude plugin list --json`. |
+| R1 | ~~Esquema de `installed_plugins.json` y `enabledPlugins` sin verificar.~~ **Resuelto en M5** (§3.5). Quedan sin verificar los `source` de marketplace que no son `github` y cómo se ve un marketplace de organización de claude.ai. | Tipos desconocidos se saltan con aviso, sin adivinar. Revisar `known_marketplaces.json` cuando haya un caso real. |
 | R2 | Truncado o hash de nombres de proyecto largos en `~/.claude/projects/`. | Avisar si > 200 caracteres. Tras la sincronización, verificar con `claude` en el destino. Documentar la limitación. |
 | R3 | Formato interno de sesiones cambia entre versiones de Claude Code. | Aviso si las versiones difieren. Reescritura genérica (recorre todo el JSON) en lugar de campos fijos. |
 | R4 | Sesión activa en el origen durante la copia. | Aviso por mtime < 2 min. El merge por prefijo permite re-sincronizar después. |
@@ -568,7 +579,7 @@ rsync -a --info=progress2 --partial \
 | M2 | `diff.ts` + `status` (TUI + `--json`) | Estado correcto contra fixtures |
 | M3 | `backup.ts`, `lock.ts`, plan/dry-run genérico, **Skills** | Skills con symlinks replicadas; plan sin borrados; backup creado |
 | M4 | **Config** (CLAUDE.md, settings merge, scripts, keybindings, agents/commands/output-styles, MCP redactado) | Tests de merge; MCP agregado vía CLI con campos vacíos listados |
-| M5 | Verificar R1 y luego **Plugins** | Marketplaces y plugins del origen instalados y habilitados igual en el destino |
+| M5 | Verificar R1 y luego **Plugins** (hecho) | Marketplaces y plugins del origen instalados y habilitados igual en el destino |
 | M6 | **Codebases**: selección, ruta destino, divergencia, rsync, staging, `jsonl-rewrite`, merge de sesiones, memoria, `state.json` | Prueba manual: `claude --resume` en el destino abre una sesión del origen, con y sin reubicación |
 | M7 | Dependencias | Ofrece y ejecuta el gestor correcto por lockfile |
 | M8 | README.md, README.en.md, LICENSE, pulido de UI y errores | README cubre §10; flujo TUI completo sin trazas de error crudas |
