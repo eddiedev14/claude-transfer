@@ -1,0 +1,18 @@
+{
+  "model": "opus",
+  "theme": "dark",
+  "env": { "EDITOR": "vim" },
+  "permissions": { "allow": ["Bash(git status)"], "deny": [] },
+  "hooks": {
+    "PostToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "bash $HOME/.claude/hooks/notify.sh --quiet" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "\"{{HOME}}/.claude/hooks/notify.sh\" done" }] },
+      { "hooks": [{ "type": "command", "command": "/usr/bin/true /opt/outside-home/script.sh" }] },
+      { "hooks": [{ "type": "command", "command": "~/.claude/hooks/missing.sh" }] }
+    ]
+  },
+  "statusLine": { "type": "command", "command": "~/.claude/statusline.sh" },
+  "enabledPlugins": { "demo-plugin@acme-market": true }
+}

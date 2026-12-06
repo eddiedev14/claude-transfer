@@ -1,8 +1,12 @@
 import { parseArgs } from 'node:util';
 import os from 'node:os';
 import pkg from '../package.json' with { type: 'json' };
+import { loadConfig, resolveSource, toolPaths } from './config';
 import { ExitCode, FerryError, isDebug } from './errors';
+import { runInit } from './features/init';
+import { greeting, renderFerry, shouldShowMascot } from './ui/ferry';
 import { S } from './ui/strings';
+import { colorEnabled, createTheme } from './ui/theme';
 
 export interface CliIO {
   stdout: (text: string) => void;
@@ -84,13 +88,20 @@ async function dispatch(argv: readonly string[], io: CliIO): Promise<number> {
   }
 
   const [command, subcommand] = positionals;
+  const paths = toolPaths(io.env, io.home);
+  const theme = createTheme(colorEnabled(io.env, io.isTTY));
+
   switch (command) {
     case undefined:
-      io.stdout(S.help(pkg.version));
-      return ExitCode.ok;
-    case 'init':
+      return runMain(io, paths, theme);
+    case 'init': {
+      if (!io.isTTY) throw new FerryError(S.errors.needsTty, { hint: S.errors.needsTtyHint });
+      const config = safeLoad(paths);
+      const showMascot = shouldShowMascot({ configMascot: config?.ui.mascot ?? true, env: io.env, isTTY: io.isTTY });
+      return runInit({ paths, env: io.env, home: io.home, theme, showMascot });
+    }
     case 'status':
-      return notImplemented(command);
+      return notImplemented('status');
     case 'sync':
       if (subcommand === undefined || !SYNC_TARGETS.includes(subcommand)) {
         throw new FerryError(S.errors.unknownSyncTarget(subcommand), { hint: S.errors.seeHelp });
@@ -101,6 +112,30 @@ async function dispatch(argv: readonly string[], io: CliIO): Promise<number> {
   }
 }
 
+function safeLoad(paths: ReturnType<typeof toolPaths>) {
+  try {
+    return loadConfig(paths);
+  } catch {
+    return null; // init reports and replaces an unreadable config itself
+  }
+}
+
 function notImplemented(name: string): never {
   throw new FerryError(S.errors.notImplemented(name), { hint: S.errors.notImplementedHint });
 }
+
+/** No subcommand: greet, and run init on first use (spec §4.2 steps 1-2). */
+async function runMain(io: CliIO, paths: ReturnType<typeof toolPaths>, theme: ReturnType<typeof createTheme>): Promise<number> {
+  const config = loadConfig(paths);
+  const showMascot = shouldShowMascot({ configMascot: config?.ui.mascot ?? true, env: io.env, isTTY: io.isTTY });
+  if (showMascot) io.stdout(`${renderFerry('normal', theme)}\n${greeting()}\n\n`);
+
+  if (config === null) {
+    if (!io.isTTY) throw new FerryError(S.errors.noConfig, { exitCode: ExitCode.blocked, hint: S.errors.noConfigHint });
+    return runInit({ paths, env: io.env, home: io.home, theme, showMascot: false });
+  }
+  const { alias, source } = resolveSource(config);
+  io.stdout(`${S.main.configured(alias, source.host)}\n${S.main.noMenuYet}\n${S.main.tryInit}\n`);
+  return ExitCode.ok;
+}
+

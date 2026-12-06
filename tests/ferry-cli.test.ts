@@ -78,4 +78,15 @@ describe('cli', () => {
     expect(await run(['status'], io)).toBe(1);
     expect(err.join('')).toContain('todavía no está disponible');
   });
+
+  it('init refuses to run without a TTY', async () => {
+    const { err, io } = capture();
+    expect(await run(['init'], io)).toBe(1);
+    expect(err.join('')).toContain('terminal interactiva');
+  });
+
+  it('without config and without TTY exits 3 (blocked)', async () => {
+    const { io } = capture();
+    expect(await run([], { ...io, home: '/nonexistent-home' })).toBe(3);
+  });
 });

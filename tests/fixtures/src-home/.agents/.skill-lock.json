@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "skills": {
+    "linked-skill": {
+      "source": "example/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/example/skills.git",
+      "skillPath": "skills/linked-skill/SKILL.md",
+      "skillFolderHash": "abc123"
+    }
+  },
+  "dismissed": { "someTip": true },
+  "lastSelectedAgents": ["claude-code"]
+}

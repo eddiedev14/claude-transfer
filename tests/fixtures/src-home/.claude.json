@@ -1,0 +1,36 @@
+{
+  "oauthAccount": { "emailAddress": "fake.person@example.invalid", "accountUuid": "FAKE-OAUTH-UUID-SENTINEL" },
+  "userID": "FAKE-USER-ID-SENTINEL",
+  "machineID": "FAKE-MACHINE-ID-SENTINEL",
+  "primaryApiKey": "sk-FAKE-PRIMARY-KEY-SENTINEL",
+  "cachedGrowthBookFeatures": { "flag": "FAKE-CACHE-SENTINEL" },
+  "projects": {
+    "{{HOME}}/Repos/app": {
+      "allowedTools": [],
+      "mcpServers": { "project-scoped": { "env": { "X": "FAKE-PROJECT-MCP-SENTINEL" } } }
+    },
+    "{{HOME}}/Repos/gone": { "allowedTools": [] },
+    "{{HOME}}/Repos/only-in-json": { "allowedTools": [] },
+    "{{HOME}}/Repos/not-git": { "allowedTools": [] }
+  },
+  "mcpServers": {
+    "github": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@example/github-mcp", "--api-key", "sk-FAKE-ARGKEY-SENTINEL", "--token=FAKE-TOKEN-SENTINEL", "--verbose", "-e", "DB_PASSWORD=FAKE-DBPASS-SENTINEL"],
+      "env": { "GITHUB_TOKEN": "ghp_FAKE_ENV_SENTINEL", "LOG_LEVEL": "debug" }
+    },
+    "remote": {
+      "type": "http",
+      "url": "https://mcp.example.invalid/sse?token=FAKE-URLTOKEN-SENTINEL&mode=fast&api_key=FAKE-URLKEY-SENTINEL",
+      "headers": { "Authorization": "Bearer FAKE-HEADER-SENTINEL" }
+    },
+    "bridge": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["mcp-remote", "https://user:FAKE-PASS-SENTINEL@host.example.invalid/x", "--header", "Authorization: Bearer FAKE-BEARER-SENTINEL"],
+      "apiKey": "FAKE-TOPLEVEL-SENTINEL"
+    },
+    "plain": { "type": "stdio", "command": "node", "args": ["server.js", "--port", "3000"] }
+  }
+}
