@@ -1,0 +1,180 @@
+/**
+ * Every user-visible string lives here, in neutral Spanish.
+ * Code, comments and commits stay in English.
+ */
+
+export const S = {
+  appName: 'claude-transfer',
+
+  help: (version: string): string =>
+    `claude-transfer ${version}
+Replica el entorno de Claude Code de otra máquina en esta, por SSH + rsync.
+
+Uso:
+  claude-transfer                         Menú interactivo con Ferry
+  claude-transfer init                    Asistente de primera vez
+  claude-transfer status [--json]         Estado/diferencias (solo lectura)
+  claude-transfer sync skills  [opciones]
+  claude-transfer sync plugins [opciones]
+  claude-transfer sync config  [opciones]
+  claude-transfer sync repos   [opciones] [--repo <ruta-origen>[=<ruta-destino>]]...
+  claude-transfer --help | --version
+
+Opciones comunes de sync:
+  -y, --yes          no preguntar; aplicar la selección por defecto (todo lo pendiente)
+      --dry-run      mostrar el plan y salir sin escribir
+      --only a,b,c   limitar a esos elementos (nombres de skill/plugin/archivo/repo)
+      --force        incluir elementos divergentes (con backup)
+      --source <alias>  usar otro origen definido en la configuración
+      --no-deps      (repos) no ofrecer reinstalar dependencias
+      --deps         (repos) reinstalar dependencias aun con --yes
+
+Códigos de salida:
+  0 ok · 1 error · 2 abortado por la persona usuaria · 3 bloqueado (Claude abierto
+  en el destino o falta la configuración) · 4 falló la conexión SSH
+`,
+
+  version: (version: string): string => `claude-transfer ${version}`,
+
+  ferry: {
+    greetings: [
+      '¡Ancla arriba! ¿Qué llevamos hoy de una orilla a la otra?',
+      'Buen día. El muelle está libre y el motor ya calienta.',
+      'Ferry a bordo. Dime qué cargamos y zarpamos.',
+      '¡Listo para cruzar! Yo llevo la carga, tú eliges el rumbo.',
+    ],
+    celebrations: [
+      '¡Llegamos a puerto! Todo descargado sin mojarse.',
+      'Travesía completa. Sin una gota de agua en la carga.',
+      '¡Listo! Esta orilla ya se parece a la otra.',
+      'Cruce terminado. Pide otro cuando quieras.',
+    ],
+    farewells: ['Hasta la próxima marea.', 'Amarro el ferry. ¡Nos vemos!'],
+  },
+
+  main: {
+    noMenuYet: 'El menú interactivo todavía no está disponible en esta versión.',
+    configured: (alias: string, host: string): string => `Origen configurado: ${alias} (${host}).`,
+    tryInit: 'Por ahora puedes reconfigurar la conexión con claude-transfer init.',
+  },
+
+  errors: {
+    unexpected: 'Algo salió mal y no es un caso que Ferry conozca.',
+    unexpectedHint: 'Vuelve a intentarlo. Si persiste, ejecuta con DEBUG=claude-transfer para ver el detalle.',
+    unknownOption: (name: string): string => `Opción no reconocida: ${name}`,
+    missingValue: (name: string): string => `A la opción ${name} le falta su valor.`,
+    unknownCommand: (name: string): string => `No conozco el comando «${name}».`,
+    unknownSyncTarget: (name: string | undefined): string =>
+      name === undefined
+        ? 'Falta indicar qué sincronizar: skills, plugins, config o repos.'
+        : `No sé sincronizar «${name}». Usa skills, plugins, config o repos.`,
+    seeHelp: 'Usa claude-transfer --help para ver los comandos disponibles.',
+    notImplemented: (name: string): string => `«${name}» todavía no está disponible en esta versión.`,
+    notImplementedHint: 'Por ahora solo funciona claude-transfer init.',
+    needsTty: 'Este asistente necesita una terminal interactiva.',
+    needsTtyHint: 'Ejecuta claude-transfer init desde una terminal, no desde un script ni con la salida redirigida.',
+    noConfig: 'Todavía no hay una conexión configurada.',
+    noConfigHint: 'Ejecuta claude-transfer init para configurarla.',
+    configUnreadable: (file: string, detail: string): string => `No pude leer la configuración en ${file}: ${detail}`,
+    configInvalid: (file: string, detail: string): string => `La configuración en ${file} no es válida: ${detail}`,
+    configHint: 'Corrige el archivo o bórralo y vuelve a ejecutar claude-transfer init.',
+    unknownSource: (alias: string, known: string[]): string =>
+      `No existe el origen «${alias}». Orígenes configurados: ${known.join(', ') || '(ninguno)'}.`,
+    cancelled: 'Cancelado. No cambié nada.',
+  },
+
+  transport: {
+    timeout: (what: string, seconds: number): string => `${what} tardó más de ${seconds} s y lo corté.`,
+    spawnFailed: (cmd: string, detail: string): string => `No pude ejecutar ${cmd}: ${detail}`,
+    spawnFailedHint: (cmd: string): string => `Revisa que ${cmd} esté instalado y en el PATH.`,
+    sshFailed: 'No pude conectarme al origen por SSH.',
+    inventoryFailed: 'El inventario del origen falló.',
+    inventoryInvalid: 'El inventario del origen no tiene el formato esperado.',
+    inventorySchema: (got: unknown): string => `El inventario usa el esquema ${String(got)}, que esta versión no entiende.`,
+    inventoryHint: 'Actualiza claude-transfer o revisa que python3 (3.8 o superior) funcione en el origen.',
+    rsyncDeleteForbidden: 'Ferry nunca borra en el destino: rsync no puede recibir opciones --delete.',
+  },
+
+  init: {
+    intro: 'Primera vez por aquí: vamos a configurar la conexión',
+    explain: [
+      'Voy a conectarme por SSH a la máquina que tiene tu Claude Code completo (el origen).',
+      'Reviso que tenga lo necesario, hago un inventario de prueba y guardo la conexión.',
+      'No instalo nada en el origen ni copio nada todavía.',
+    ],
+    existing: (alias: string): string => `Ya hay una configuración (origen por defecto: ${alias}). Puedes actualizarla o agregar otro origen.`,
+    askHost: 'Host o IP del origen',
+    hostPlaceholder: 'mi-laptop.local',
+    hostRequired: 'Escribe un host o una IP.',
+    hostInvalid: 'El host solo puede llevar letras, números, puntos, guiones y dos puntos, y no puede empezar con guion.',
+    askUser: 'Usuario en el origen',
+    userInvalid: 'El usuario solo puede llevar letras, números, puntos, guiones y guion bajo, y no puede empezar con guion.',
+    askPort: 'Puerto SSH',
+    portInvalid: 'El puerto debe ser un número entre 1 y 65535.',
+    askAlias: 'Nombre para este origen',
+    aliasInvalid: 'El nombre solo puede llevar letras, números, puntos, guiones y guion bajo.',
+    resolving: (host: string): string => `Resolviendo ${host}…`,
+    resolved: (host: string): string => `${host} responde en la red.`,
+    resolveFailed: (host: string): string => `No pude resolver «${host}».`,
+    resolveMdnsTip:
+      'Los nombres .local usan mDNS. Instala o activa avahi-daemon y libnss-mdns (sudo apt install -y avahi-daemon libnss-mdns), o usa la IP del origen (hostname -I allá).',
+    resolveAliasTip: 'Si es un alias de ~/.ssh/config, SSH todavía puede conectarse.',
+    resolveChoice: {
+      prompt: '¿Qué hacemos?',
+      tryAnyway: 'Intentar conectar de todos modos',
+      changeHost: 'Escribir otro host',
+      cancel: 'Cancelar',
+    },
+    testing: 'Probando la conexión SSH…',
+    connected: 'Conexión SSH lista.',
+    serverDown: {
+      title: 'El origen no acepta conexiones SSH',
+      explain: 'Ejecuta esto en el origen (ahí, no aquí):',
+      commands: [
+        'sudo apt install -y openssh-server rsync git python3',
+        'sudo systemctl enable --now ssh',
+        'hostname -I    # para ver la IP',
+      ],
+      retry: 'Listo, reintentar',
+      cancel: 'Cancelar',
+      prompt: 'Cuando termines…',
+    },
+    timeoutTip: 'La conexión tardó demasiado. Revisa que ambos equipos estén en la misma red y que el firewall del origen permita el puerto SSH.',
+    dnsTip: 'SSH no pudo resolver el nombre del host. Revisa la ortografía o usa la IP.',
+    denied: {
+      explain: 'El origen no aceptó mi llave. Puedo copiarla: te pedirá la contraseña del origen una sola vez.',
+      noKey: (path: string): string => `No encuentro la llave ${path}. La creo con ssh-keygen (te preguntará una frase de paso; puede ir vacía).`,
+      createKey: '¿Creo la llave ahora?',
+      copyKey: '¿Copio la llave al origen con ssh-copy-id?',
+      stillDenied: 'Copié la llave pero el origen sigue rechazándola.',
+      stillDeniedHint: 'Revisa en el origen los permisos de ~/.ssh (700) y de authorized_keys (600), y que PasswordAuthentication o PubkeyAuthentication estén activos.',
+      keygenFailed: 'ssh-keygen no terminó bien.',
+      copyFailed: 'ssh-copy-id no terminó bien.',
+    },
+    hostKey: {
+      unknown: 'Es la primera vez que me conecto a este equipo. SSH te va a pedir confirmar su huella.',
+      changed: 'La huella SSH del origen cambió desde la última vez. Por seguridad no sigo.',
+      changedHint: 'Si reinstalaste el origen, borra la línea vieja con ssh-keygen -R <host> y vuelve a intentar. Si no, alguien podría estar suplantándolo.',
+      failed: 'No se pudo confirmar la huella del origen.',
+    },
+    unknownSsh: (detail: string): string => `SSH falló: ${detail}`,
+    requirements: {
+      checking: 'Verificando requisitos del origen…',
+      ok: 'El origen tiene rsync, git y python3.',
+      missing: (names: string[]): string => `Al origen le falta: ${names.join(', ')}.`,
+      installTip: (cmd: string): string => `Instálalo en el origen con:\n${cmd}`,
+      localRsync: 'Aquí (el destino) no encuentro rsync. Instálalo con: sudo apt install -y rsync',
+      retry: 'Listo, reintentar',
+      cancel: 'Cancelar',
+      prompt: 'Cuando termines…',
+    },
+    inventory: {
+      running: 'Haciendo el inventario del origen…',
+      found: (skills: number, plugins: number, projects: number): string =>
+        `Encontré ${skills} ${skills === 1 ? 'skill' : 'skills'}, ${plugins} ${plugins === 1 ? 'plugin' : 'plugins'}, ${projects} ${projects === 1 ? 'proyecto' : 'proyectos'}.`,
+    },
+    saved: (file: string): string => `Configuración guardada en ${file}`,
+    nextSteps: 'Siguiente paso: claude-transfer status (solo lee, no escribe nada).',
+    outro: 'Conexión lista',
+  },
+} as const;
