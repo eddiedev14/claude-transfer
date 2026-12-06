@@ -14,6 +14,8 @@ export interface SyncOptions {
   /** Item names from --only; null when not given. */
   only: string[] | null;
   force: boolean;
+  /** `--repo <source>[=<destination>]` values (repos only). */
+  repo?: string[];
   sourceAlias?: string | undefined;
 }
 

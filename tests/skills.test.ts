@@ -183,7 +183,9 @@ describe('sync skills: backups', () => {
     const root = path.join(paths.backupsDir, dirs[0]!);
     expect(readFileSync(path.join(root, changed), 'utf8')).toBe('changed in dst\n');
     const manifest = JSON.parse(readFileSync(path.join(root, 'manifest.json'), 'utf8'));
-    expect(manifest).toMatchObject({ command: 'sync skills', source: 'laptop', files: [changed] });
+    expect(manifest).toMatchObject({ command: 'sync skills', source: 'laptop' });
+    // Not an exact list: fixture copies that straddle a second boundary make rsync also refresh (and save) an equal file.
+    expect(manifest.files).toContain(changed);
     expect(out.join('')).toContain(root);
   });
 

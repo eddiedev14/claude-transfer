@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -47,6 +48,22 @@ describe('readRepoFacts', () => {
     const edited = await readRepoFacts(transport, repo, { changeHash: true });
     expect(edited?.changeHash).not.toBe(first?.changeHash);
     expect((await readRepoFacts(transport, repo))?.changeHash).toBeNull();
+  });
+
+  it('never rewrites a stale index, and a rsync copy hashes like its source', async () => {
+    const repo = path.join(root, 'rsynced-src');
+    const copy = path.join(root, 'rsynced-dst');
+    makeGitRepo(repo, { dirty: true });
+    writeFileSync(path.join(repo, 'README.md'), 'edited tracked\n');
+    execFileSync('rsync', ['-a', `${repo}/`, `${copy}/`]);
+    // The copy's index has stat data from another inode/ctime: `git diff` would rewrite it.
+    const before = statSync(path.join(copy, '.git', 'index')).mtimeMs;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const dstFacts = await readRepoFacts(transport, copy, { changeHash: true });
+    const srcFacts = await readRepoFacts(transport, repo, { changeHash: true });
+    expect(statSync(path.join(copy, '.git', 'index')).mtimeMs).toBe(before);
+    expect(dstFacts?.changeHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(dstFacts?.changeHash).toBe(srcFacts?.changeHash);
   });
 
   it('does not touch the repo (no index refresh)', async () => {

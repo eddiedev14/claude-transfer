@@ -69,8 +69,6 @@ Códigos de salida:
         ? 'Falta indicar qué sincronizar: skills, plugins, config o repos.'
         : `No sé sincronizar «${name}». Usa skills, plugins, config o repos.`,
     seeHelp: 'Usa claude-transfer --help para ver los comandos disponibles.',
-    notImplemented: (name: string): string => `«${name}» todavía no está disponible en esta versión.`,
-    notImplementedHint: 'Por ahora funcionan init, status, sync skills, sync plugins y sync config.',
     needsTty: 'Este asistente necesita una terminal interactiva.',
     needsTtyHint: 'Ejecuta claude-transfer init desde una terminal, no desde un script ni con la salida redirigida.',
     noConfig: 'Todavía no hay una conexión configurada.',
@@ -219,6 +217,61 @@ Códigos de salida:
     marketplaceFailed: (mkt: string): string => `no se pudo agregar el marketplace «${mkt}»`,
     upToDate: 'ya está igual',
     restart: 'Reinicia Claude Code para que cargue los cambios de plugins.',
+  },
+
+  repos: {
+    selectPrompt: 'Codebases a sincronizar',
+    searchHint: 'Escribe para filtrar por nombre',
+    label: (name: string, srcPath: string, branch: string | null, dirty: boolean, size: string | null, sessions: number, memory: boolean, state: string): string =>
+      [
+        name,
+        srcPath,
+        branch ?? '(sin rama)',
+        dirty ? '●' : null,
+        size,
+        `${sessions} ${sessions === 1 ? 'sesión' : 'sesiones'}`,
+        memory ? '🧠' : null,
+        state,
+      ]
+        .filter((part) => part !== null)
+        .join(' · '),
+    sizing: 'Calculando tamaños…',
+    wherePrompt: (name: string): string => `¿Dónde dejo «${name}»?`,
+    needsAbsolute: 'La ruta debe ser absoluta (empieza con /).',
+    unknownRepos: (paths: string[]): string => `El origen no tiene estos repos con git: ${paths.join(', ')}.`,
+    unknownReposHint: 'Revisa las rutas con claude-transfer status.',
+    badRepoOption: (value: string): string => `No entiendo --repo «${value}».`,
+    badRepoOptionHint: 'Usa --repo <ruta-origen> o --repo <ruta-origen>=<ruta-destino> (rutas absolutas).',
+    dstNotCreatable: (dir: string): string => `no puedo crear ${dir}`,
+    dstIsFile: 'la ruta destino es un archivo',
+    dstNotEmpty: 'ya existe una carpeta con otro contenido que no es este repo',
+    dstOtherRepo: 'ya existe otro repo (sin commits en común) en esa ruta',
+    dstTaken: 'esa ruta ya está asignada a otro repo en esta ejecución',
+    dstSkip: (reason: string): string => `ruta destino no válida: ${reason}`,
+    relocated: 'con reubicación: reescribo las rutas en sesiones y memoria',
+    homeDiffers: 'el HOME difiere: reescribo las rutas en sesiones y memoria',
+    upToDate: 'ya está al día',
+    divergentCode: 'el destino tiene trabajo que el origen no tiene (o cambió desde la última sincronización)',
+    divergentSessions: (n: number): string => `${n} ${n === 1 ? 'sesión divergente' : 'sesiones divergentes'} (se continuaron en el destino)`,
+    sessionsSkipped: (n: number): string => `${n} ${n === 1 ? 'sesión divergente saltada' : 'sesiones divergentes saltadas'}; usa --force para sobrescribirlas con backup`,
+    activeSession: 'posible sesión activa en el origen; lo copiado puede quedar incompleto',
+    envFiles: 'se copiarán archivos de entorno con secretos (.env*)',
+    longEncoded: (n: number): string =>
+      `el nombre codificado del proyecto tiene ${n} caracteres; Claude Code podría truncarlo con un hash. Verifica con claude --resume`,
+    invalidLines: (n: number): string => `${n} ${n === 1 ? 'línea de sesión no es JSON válido' : 'líneas de sesión no son JSON válido'}; se copian sin cambios`,
+    invalidFiles: (files: string[]): string => `no pude leer como JSON: ${files.join(', ')}; se copian sin cambios`,
+    detail: (code: string, sessions: number, memory: number): string =>
+      [`código: ${code}`, sessions > 0 ? `${sessions} ${sessions === 1 ? 'archivo de sesión' : 'archivos de sesión'}` : null, memory > 0 ? `${memory} de memoria` : null]
+        .filter((part) => part !== null)
+        .join(' · '),
+    versionDiffers: (src: string, dst: string): string =>
+      `Claude Code difiere: origen ${src}, destino ${dst}. Si las sesiones no aparecen en --resume, actualiza uno de los dos.`,
+    forcePrompt: 'Estos repos divergen del origen. ¿Cuáles sobrescribo? (hago backup de todo lo que cambie)',
+    copying: (name: string): string => `Copiando ${name}…`,
+    staging: (name: string): string => `Preparando sesiones de ${name}…`,
+    resumeHint: (dstPath: string): string => `Para continuar una sesión: cd "${dstPath}" && claude --resume`,
+    summary: (done: number, skipped: number): string => `Repos copiados: ${done}. Saltados: ${skipped}.`,
+    trustNote: 'Claude Code te pedirá confiar en cada carpeta la primera vez que la abras aquí.',
   },
 
   status: {

@@ -11,6 +11,8 @@ export interface RsyncStep {
   from: string;
   to: string;
   extraArgs: string[];
+  /** --exclude patterns (repos). */
+  excludes?: string[];
   preview: ItemizeSummary;
 }
 
@@ -20,8 +22,16 @@ export async function rsyncStep(
   to: string,
   extraArgs: string[] = [],
   contentOnly = false,
+  excludes: string[] = [],
 ): Promise<RsyncStep> {
-  return { type: 'rsync', from, to, extraArgs, preview: await previewRsync(src, from, to, { extraArgs, contentOnly }) };
+  return {
+    type: 'rsync',
+    from,
+    to,
+    extraArgs,
+    ...(excludes.length > 0 ? { excludes } : {}),
+    preview: await previewRsync(src, from, to, { extraArgs, contentOnly, excludes }),
+  };
 }
 
 export function rsyncChanges(step: RsyncStep): number {
@@ -36,12 +46,19 @@ export function stepDetail(steps: readonly { type: string }[]): string {
 }
 
 /** Runs one planned rsync with backup of whatever it overwrites. `to` is a directory (trailing slash) or a target dir for a single file. */
-export async function runRsyncStep(src: Transport, session: BackupSession, step: RsyncStep): Promise<void> {
+export async function runRsyncStep(
+  src: Transport,
+  session: BackupSession,
+  step: RsyncStep,
+  options: { onOutput?: (chunk: string) => void } = {},
+): Promise<void> {
   const target = step.to.replace(/\/+$/, '');
   mkdirSync(step.to.endsWith('/') ? target : path.dirname(target), { recursive: true });
   const result = await src.rsyncPull([step.from], step.to, {
     backupDir: session.rsyncBackupDir(step.to),
     extraArgs: step.extraArgs,
+    ...(step.excludes ? { excludes: step.excludes } : {}),
+    ...(options.onOutput ? { progress: true, onOutput: options.onOutput } : {}),
   });
   session.recordRsyncBackups(step.to);
   if (result.exitCode !== 0) throw new Error(lastLine(result.stderr) || `rsync exit ${result.exitCode}`);

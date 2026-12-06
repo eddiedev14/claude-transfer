@@ -14,7 +14,9 @@ export interface RepoFacts {
 const COMMIT_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 const GIT_TIMEOUT_MS = 60_000;
 
-// --no-optional-locks: reading the state must not touch the repo (index refresh).
+// --no-optional-locks: reading the state must not touch the repo (index refresh). It does not cover
+// `git diff`, which refreshes and rewrites a stale index (e.g. right after an rsync copy); that is why
+// the change hash uses the plumbing `diff-index`, which produces the same patch and never writes.
 function git(repoPath: string, ...args: string[]): string[] {
   return ['git', '--no-optional-locks', '-C', repoPath, ...args];
 }
@@ -39,7 +41,9 @@ export async function readRepoFacts(
 
   let changeHash: string | null = null;
   if (options.changeHash && dirty) {
-    const diff = await transport.exec(git(repoPath, 'diff', 'HEAD', '--binary'), { timeoutMs: GIT_TIMEOUT_MS });
+    const diff = await transport.exec(git(repoPath, 'diff-index', '-p', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD'), {
+      timeoutMs: GIT_TIMEOUT_MS,
+    });
     changeHash = createHash('sha256').update(status.stdout).update('\0').update(diff.stdout).digest('hex');
   }
   return { head, dirty, changeHash };

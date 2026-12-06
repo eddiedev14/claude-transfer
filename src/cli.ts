@@ -6,6 +6,7 @@ import { ExitCode, FerryError, isDebug } from './errors';
 import { runSyncConfig } from './features/config';
 import { runInit } from './features/init';
 import { runSyncPlugins } from './features/plugins';
+import { runSyncRepos } from './features/repos';
 import { runSyncSkills } from './features/skills';
 import { runStatus } from './features/status';
 import { parseOnly } from './features/sync-common';
@@ -120,9 +121,9 @@ async function dispatch(argv: readonly string[], io: CliIO): Promise<number> {
       if (subcommand === undefined || !SYNC_TARGETS.includes(subcommand)) {
         throw new FerryError(S.errors.unknownSyncTarget(subcommand), { hint: S.errors.seeHelp });
       }
-      if (subcommand === 'repos') return notImplemented(`sync ${subcommand}`);
       const config = requireConfig(paths);
-      const run = subcommand === 'skills' ? runSyncSkills : subcommand === 'config' ? runSyncConfig : runSyncPlugins;
+      const run =
+        subcommand === 'skills' ? runSyncSkills : subcommand === 'config' ? runSyncConfig : subcommand === 'repos' ? runSyncRepos : runSyncPlugins;
       return run({
         config,
         paths,
@@ -137,6 +138,7 @@ async function dispatch(argv: readonly string[], io: CliIO): Promise<number> {
           dryRun: values['dry-run'] === true,
           only: parseOnly(values.only),
           force: values.force === true,
+          repo: values.repo ?? [],
           sourceAlias: values.source,
         },
       });
@@ -152,10 +154,6 @@ function safeLoad(paths: ReturnType<typeof toolPaths>) {
   } catch {
     return null; // init reports and replaces an unreadable config itself
   }
-}
-
-function notImplemented(name: string): never {
-  throw new FerryError(S.errors.notImplemented(name), { hint: S.errors.notImplementedHint });
 }
 
 /** No subcommand: greet, and run init on first use (spec §4.2 steps 1-2). */

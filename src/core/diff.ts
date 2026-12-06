@@ -3,6 +3,7 @@ import type { Inventory, InventoryProject } from './inventory';
 import type { RepoFacts } from './git-state';
 import { translateHome } from './paths';
 import { mergeSettings } from './settings-merge';
+import type { SyncRecord } from './state';
 
 // ------------------------------------------------------------------ types
 
@@ -92,6 +93,8 @@ export interface RepoProbe {
   dst: RepoFacts | null;
   /** The destination HEAD is the source HEAD or one of its ancestors; null when not checked. */
   dstIsAncestor: boolean | null;
+  /** Last sync of this (source, source path, destination path) pair, if any (state.json). */
+  record?: SyncRecord | null;
 }
 
 // ----------------------------------------------------------------- skills
@@ -241,18 +244,33 @@ export function diffConfig(src: Inventory, dst: Inventory): StatusReport['config
 // ------------------------------------------------------------------ repos
 
 /**
- * Repo state without a sync record (spec §7.5.3, "no hay registro" branch). The
- * record-based branch needs state.json, which arrives with the Codebases milestone.
+ * Repo state (spec §7.5.3).
+ *
+ * With a sync record, the destination is divergent when its HEAD or its uncommitted-changes
+ * hash differ from what was recorded after the last copy: somebody worked there. Otherwise
+ * it is as we left it and any difference with the source just means "outdated".
+ *
+ * Without a record, it is divergent when its HEAD is neither the source HEAD nor one of
+ * its ancestors, or when it has uncommitted changes the source does not have.
  */
 export function classifyRepo(probe: RepoProbe): RepoState {
-  const { src, dst } = probe;
+  const { src, dst, record } = probe;
   if (dst === null) return 'missing';
   if (src === null) return 'divergent'; // the source repo vanished mid-run: do not claim anything
-  if (src.head !== null && src.head === dst.head) {
-    if (!src.dirty && !dst.dirty) return 'updated';
-    if (src.dirty && dst.dirty && src.changeHash !== null && src.changeHash === dst.changeHash) return 'updated';
-    return dst.dirty ? 'divergent' : 'outdated';
+
+  const identical =
+    src.head !== null &&
+    src.head === dst.head &&
+    ((!src.dirty && !dst.dirty) || (src.dirty && dst.dirty && src.changeHash !== null && src.changeHash === dst.changeHash));
+
+  if (record) {
+    if (identical) return 'updated';
+    const touched = dst.head !== record.head || (dst.dirty ? dst.changeHash : null) !== record.changeHash;
+    return touched ? 'divergent' : 'outdated';
   }
+
+  if (identical) return 'updated';
+  if (src.head !== null && src.head === dst.head) return dst.dirty ? 'divergent' : 'outdated';
   if (probe.dstIsAncestor !== true || dst.dirty) return 'divergent';
   return 'outdated';
 }

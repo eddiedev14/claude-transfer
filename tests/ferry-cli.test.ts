@@ -73,10 +73,10 @@ describe('cli', () => {
     }
   });
 
-  it('commands that are not built yet say so instead of failing mysteriously', async () => {
+  it('sync repos without a config exits 3 (blocked), like the other sync commands', async () => {
     const { err, io } = capture();
-    expect(await run(['sync', 'repos'], io)).toBe(1);
-    expect(err.join('')).toContain('todavía no está disponible');
+    expect(await run(['sync', 'repos'], { ...io, home: '/nonexistent-home' })).toBe(3);
+    expect(err.join('')).toMatch(/^✖ /);
   });
 
   it('init refuses to run without a TTY', async () => {

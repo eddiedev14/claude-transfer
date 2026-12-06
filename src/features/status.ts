@@ -3,8 +3,9 @@ import type { Config, ToolPaths } from '../config';
 import { resolveSource } from '../config';
 import { diffInventories, type RepoDiff, type RepoProbe, type StatusReport } from '../core/diff';
 import { isAncestorOrEqual, readRepoFacts } from '../core/git-state';
-import { runInventory, type Inventory } from '../core/inventory';
+import { runInventory, type Inventory, type InventoryProject } from '../core/inventory';
 import { translateHome } from '../core/paths';
+import { findRecord, loadState, type SyncRecord, type SyncState } from '../core/state';
 import { LocalTransport } from '../transport/local';
 import { SshTransport } from '../transport/ssh';
 import type { Transport } from '../transport/types';
@@ -34,29 +35,46 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
 }
 
 /**
- * Looks at the git repos on both sides for every source project. The destination
- * is probed on disk, not through its inventory: a repo that exists there but that
- * Claude Code never opened is still "there".
+ * Facts about one source project and its counterpart at `dstPath`. The destination is probed on
+ * disk, not through its inventory: a repo that exists there but that Claude Code never opened is
+ * still "there".
  */
-async function probeRepos(src: Transport, dst: Transport, srcInv: Inventory, dstInv: Inventory): Promise<Map<string, RepoProbe>> {
+export async function probeRepo(
+  src: Transport,
+  dst: Transport,
+  project: InventoryProject,
+  dstPath: string,
+  record: SyncRecord | null = null,
+): Promise<RepoProbe> {
+  const dstFacts = await readRepoFacts(dst, dstPath, { changeHash: true });
+  const srcFacts = {
+    head: project.git.head,
+    dirty: project.git.dirty,
+    changeHash: null as string | null,
+  };
+  let dstIsAncestor: boolean | null = null;
+  if (dstFacts !== null && srcFacts.head !== null && dstFacts.head !== null) {
+    if (srcFacts.head !== dstFacts.head) {
+      dstIsAncestor = await isAncestorOrEqual(src, project.path, dstFacts.head, srcFacts.head);
+    } else if (srcFacts.dirty && dstFacts.dirty) {
+      const full = await readRepoFacts(src, project.path, { changeHash: true });
+      srcFacts.changeHash = full?.changeHash ?? null;
+    }
+  }
+  return { src: srcFacts, dst: dstFacts, dstIsAncestor, record };
+}
+
+export async function probeRepos(
+  src: Transport,
+  dst: Transport,
+  srcInv: Inventory,
+  dstInv: Inventory,
+  records?: { source: string; state: SyncState },
+): Promise<Map<string, RepoProbe>> {
   const entries = await mapLimit(srcInv.projects, PROBE_CONCURRENCY, async (project): Promise<[string, RepoProbe]> => {
     const dstPath = translateHome(project.path, srcInv.home, dstInv.home);
-    const dstFacts = await readRepoFacts(dst, dstPath, { changeHash: true });
-    const srcFacts = {
-      head: project.git.head,
-      dirty: project.git.dirty,
-      changeHash: null as string | null,
-    };
-    let dstIsAncestor: boolean | null = null;
-    if (dstFacts !== null && srcFacts.head !== null && dstFacts.head !== null) {
-      if (srcFacts.head !== dstFacts.head) {
-        dstIsAncestor = await isAncestorOrEqual(src, project.path, dstFacts.head, srcFacts.head);
-      } else if (srcFacts.dirty && dstFacts.dirty) {
-        const full = await readRepoFacts(src, project.path, { changeHash: true });
-        srcFacts.changeHash = full?.changeHash ?? null;
-      }
-    }
-    return [project.path, { src: srcFacts, dst: dstFacts, dstIsAncestor }];
+    const record = records ? findRecord(records.state, { source: records.source, srcPath: project.path, dstPath }) : null;
+    return [project.path, await probeRepo(src, dst, project, dstPath, record)];
   });
   return new Map(entries);
 }
@@ -65,12 +83,12 @@ async function probeRepos(src: Transport, dst: Transport, srcInv: Inventory, dst
 export async function collectStatus(
   src: Transport,
   dst: Transport,
-  options: { onStage?: (stage: 'reading' | 'comparing') => void } = {},
+  options: { onStage?: (stage: 'reading' | 'comparing') => void; records?: { source: string; state: SyncState } } = {},
 ): Promise<StatusResult> {
   options.onStage?.('reading');
   const [srcInv, dstInv] = await Promise.all([runInventory(src), runInventory(dst)]);
   options.onStage?.('comparing');
-  const probes = await probeRepos(src, dst, srcInv, dstInv);
+  const probes = await probeRepos(src, dst, srcInv, dstInv, options.records);
   return {
     source: { home: srcInv.home },
     destination: { home: dstInv.home },
@@ -231,6 +249,7 @@ export async function runStatus(ctx: StatusContext, override?: { src: Transport;
     try {
       result = await collectStatus(src, dst, {
         onStage: (stage) => spin?.message(stage === 'reading' ? S.status.reading : S.status.comparing),
+        records: { source: alias, state: loadState(ctx.paths) },
       });
     } catch (error) {
       spin?.error();
