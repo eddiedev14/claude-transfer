@@ -10,6 +10,7 @@ import { translateHome } from '../core/paths';
 import {
   assertNoDeletions,
   countPlan,
+  nothingRunnableMessage,
   renderPlan,
   runnableActions,
   type Plan,
@@ -26,7 +27,7 @@ import {
   type SyncContext,
   type SyncOverrides,
 } from './sync-common';
-import { rsyncStep, runRsyncStep, stepDetail, type RsyncStep } from './sync-steps';
+import { failureDetail, rsyncStep, runRsyncStep, stepDetail, type RsyncStep } from './sync-steps';
 
 const LOCK_ITEM = S.skills.lockItem;
 const DEFAULT_LOCK_VERSION = 3;
@@ -72,9 +73,9 @@ async function planOneSkill(
   const dstHome = dstInv.home;
   const kind = state === 'new' ? 'add' : 'update';
   const base = { item: skill.name, warnings: [] as string[], steps: [] as SkillStep[] };
-  const skip = (reason: string): PlanAction<SkillStep> => ({ ...base, kind: 'skip', reason });
+  const skip = (reason: string, upToDate = false): PlanAction<SkillStep> => ({ ...base, kind: 'skip', reason, ...(upToDate ? { upToDate } : {}) });
 
-  if (state === 'equal') return skip(S.skills.upToDate);
+  if (state === 'equal') return skip(S.skills.upToDate, true);
 
   const srcSkill = `${srcHome}/.claude/skills/${skill.name}`;
   const dstSkill = `${dstHome}/.claude/skills/${skill.name}`;
@@ -231,15 +232,18 @@ function mergeLock(session: BackupSession, file: string, entries: Record<string,
   renameSync(tmp, file);
 }
 
-async function runStep(src: Transport, session: BackupSession, step: SkillStep): Promise<void> {
-  if (step.type === 'rsync') await runRsyncStep(src, session, step);
-  else if (step.type === 'symlink') replaceSymlink(session, step.path, step.target);
+async function runStep(src: Transport, session: BackupSession, step: SkillStep): Promise<string[]> {
+  if (step.type === 'rsync') return runRsyncStep(src, session, step);
+  if (step.type === 'symlink') replaceSymlink(session, step.path, step.target);
   else mergeLock(session, step.file, step.entries);
+  return [];
 }
 
 export interface ExecutionResult {
   applied: string[];
   failed: { item: string; detail: string }[];
+  /** Partial copies (unreadable or vanished files) that did not stop the item. */
+  warnings: { item: string; text: string }[];
 }
 
 export async function executeSkillPlan(
@@ -249,13 +253,13 @@ export async function executeSkillPlan(
   options: { force?: boolean } = {},
 ): Promise<ExecutionResult> {
   assertNoDeletions(plan);
-  const result: ExecutionResult = { applied: [], failed: [] };
+  const result: ExecutionResult = { applied: [], failed: [], warnings: [] };
   for (const action of runnableActions(plan, options)) {
     try {
-      for (const step of action.steps) await runStep(src, session, step);
+      for (const step of action.steps) for (const text of await runStep(src, session, step)) result.warnings.push({ item: action.item, text });
       result.applied.push(action.item);
     } catch (error) {
-      result.failed.push({ item: action.item, detail: (error as Error).message });
+      result.failed.push({ item: action.item, detail: failureDetail(error) });
     }
   }
   return result;
@@ -326,7 +330,7 @@ export async function runSyncSkills(ctx: SyncContext, override?: SyncOverrides):
     }
     const runnable = runnableActions(plan, { force: ctx.options.force });
     if (runnable.length === 0) {
-      ctx.stdout(`${S.plan.nothingToDo}\n`);
+      ctx.stdout(`${nothingRunnableMessage(plan, { force: ctx.options.force })}\n`);
       return ExitCode.ok;
     }
 
@@ -348,6 +352,7 @@ export async function runSyncSkills(ctx: SyncContext, override?: SyncOverrides):
     for (const action of plan.actions) {
       for (const warning of action.warnings) ctx.stdout(`! ${action.item}: ${warning}\n`);
     }
+    for (const warning of result.warnings) ctx.stdout(`! ${warning.item}: ${warning.text}\n`);
     for (const failure of result.failed) ctx.stderr(`✖ ${S.sync.failedItem(failure.item, failure.detail)}\n`);
     if (result.failed.length > 0) {
       ctx.stderr(`${S.sync.failures(result.failed.length)}\n`);

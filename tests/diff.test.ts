@@ -44,8 +44,26 @@ describe('classifyRepo (no sync record)', () => {
     expect(classifyRepo(probe(facts(B), facts(A, true), true))).toBe('divergent');
   });
 
-  it('never claims "updated" without a HEAD to compare', () => {
-    expect(classifyRepo(probe(facts(null), facts(null)))).toBe('divergent');
+  describe('repos without commits (HEAD null)', () => {
+    it('both unborn and clean: nothing to compare, nothing to copy: updated', () => {
+      expect(classifyRepo(probe(facts(null), facts(null)))).toBe('updated');
+    });
+
+    it('both unborn: a dirty destination holds its own work (divergent) unless it has the same files as the source', () => {
+      expect(classifyRepo(probe(facts(null, true), facts(null, true)))).toBe('divergent');
+      expect(classifyRepo(probe(facts(null, true, 'h'), facts(null, true, 'h')))).toBe('updated');
+      expect(classifyRepo(probe(facts(null, true, 'h1'), facts(null, true, 'h2')))).toBe('divergent');
+      expect(classifyRepo(probe(facts(null, true), facts(null)))).toBe('outdated');
+    });
+
+    it('unborn destination, source already committed: nothing of the destination can be lost unless it is dirty', () => {
+      expect(classifyRepo(probe(facts(A), facts(null)))).toBe('outdated');
+      expect(classifyRepo(probe(facts(A), facts(null, true)))).toBe('divergent');
+    });
+
+    it('committed destination, unborn source: not provably the same history', () => {
+      expect(classifyRepo(probe(facts(null, true), facts(A)))).toBe('divergent');
+    });
   });
 });
 

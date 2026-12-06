@@ -7,13 +7,13 @@ import { parseInstalledPlugins } from '../core/diff';
 import { runInventory, type Inventory } from '../core/inventory';
 import { defaultLockDeps } from '../core/lock';
 import { translateHome } from '../core/paths';
-import { assertNoDeletions, countPlan, lastLine, renderPlan, runnableActions, type PlanAction } from '../core/plan';
+import { assertNoDeletions, countPlan, lastLine, nothingRunnableMessage, renderPlan, runnableActions, type PlanAction } from '../core/plan';
 import { ExitCode, FerryError } from '../errors';
 import type { Transport } from '../transport/types';
 import { celebration, renderFerry } from '../ui/ferry';
 import { S } from '../ui/strings';
 import { guardClaudeClosed, openTransports, requireConfirmation, type SyncContext, type SyncOverrides } from './sync-common';
-import { rsyncStep, runRsyncStep, stepDetail, type RsyncStep } from './sync-steps';
+import { failureDetail, rsyncStep, runRsyncStep, stepDetail, type RsyncStep } from './sync-steps';
 
 export type PluginStep =
   | RsyncStep
@@ -160,7 +160,7 @@ export async function buildPluginPlan(input: PluginPlanInput): Promise<PluginPla
         steps: [{ type: 'set-enabled', id, enabled: srcEnabled }],
       });
     } else if (versionNote.length > 0) {
-      actions.push({ ...base, kind: 'skip', reason: versionNote[0]!, steps: [] });
+      actions.push({ ...base, kind: 'skip', reason: versionNote[0]!, upToDate: true, steps: [] });
     }
   }
 
@@ -196,6 +196,8 @@ export interface PluginResult {
   applied: string[];
   skipped: { item: string; reason: string }[];
   failed: { item: string; detail: string }[];
+  /** Partial copies (unreadable or vanished files) that did not stop the item. */
+  warnings: { item: string; text: string }[];
 }
 
 export interface ExecuteDeps {
@@ -212,7 +214,7 @@ export async function executePluginPlan(
   options: { force?: boolean } = {},
 ): Promise<PluginResult> {
   assertNoDeletions(plan);
-  const result: PluginResult = { applied: [], skipped: [], failed: [] };
+  const result: PluginResult = { applied: [], skipped: [], failed: [], warnings: [] };
   const failedMarketplaces = new Set<string>();
   const ordered = [...runnableActions(plan, options)].sort((a, b) => (a.phase === b.phase ? 0 : a.phase === 'marketplace' ? -1 : 1));
 
@@ -225,7 +227,7 @@ export async function executePluginPlan(
       let skipReason: string | null = null;
       for (const step of action.steps) {
         if (step.type === 'rsync') {
-          await runRsyncStep(src, session, step);
+          for (const text of await runRsyncStep(src, session, step)) result.warnings.push({ item: action.item, text });
         } else if (step.type === 'marketplace-add') {
           const r = await deps.cli.marketplaceAdd(step.source);
           if (r.exitCode !== 0) throw new Error(failureText(r));
@@ -241,7 +243,7 @@ export async function executePluginPlan(
       else result.applied.push(action.item);
     } catch (error) {
       if (action.phase === 'marketplace') failedMarketplaces.add(action.marketplace);
-      result.failed.push({ item: action.item, detail: (error as Error).message });
+      result.failed.push({ item: action.item, detail: failureDetail(error) });
     }
   }
   return result;
@@ -345,7 +347,7 @@ export async function runSyncPlugins(ctx: SyncContext, override?: SyncOverrides)
       return ExitCode.ok;
     }
     if (runnableActions(plan, { force: ctx.options.force }).length === 0) {
-      ctx.stdout(`${S.plan.nothingToDo}\n`);
+      ctx.stdout(`${nothingRunnableMessage(plan, { force: ctx.options.force })}\n`);
       return ExitCode.ok;
     }
 
@@ -380,6 +382,7 @@ export async function runSyncPlugins(ctx: SyncContext, override?: SyncOverrides)
       for (const warning of action.warnings) ctx.stdout(`! ${action.item}: ${warning}\n`);
     }
     for (const skipped of result.skipped) ctx.stdout(`! ${skipped.item}: ${skipped.reason}\n`);
+    for (const warning of result.warnings) ctx.stdout(`! ${warning.item}: ${warning.text}\n`);
     for (const failure of result.failed) ctx.stderr(`✖ ${S.sync.failedItem(failure.item, failure.detail)}\n`);
     if (result.applied.length > 0) ctx.stdout(`${S.plugins.restart}\n`);
     if (result.failed.length > 0) {

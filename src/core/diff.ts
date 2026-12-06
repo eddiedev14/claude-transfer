@@ -258,10 +258,9 @@ export function classifyRepo(probe: RepoProbe): RepoState {
   if (dst === null) return 'missing';
   if (src === null) return 'divergent'; // the source repo vanished mid-run: do not claim anything
 
+  // Same HEAD includes "both have no commits yet" (null === null): then only the working trees can differ.
   const identical =
-    src.head !== null &&
-    src.head === dst.head &&
-    ((!src.dirty && !dst.dirty) || (src.dirty && dst.dirty && src.changeHash !== null && src.changeHash === dst.changeHash));
+    src.head === dst.head && ((!src.dirty && !dst.dirty) || (src.dirty && dst.dirty && src.changeHash !== null && src.changeHash === dst.changeHash));
 
   if (record) {
     if (identical) return 'updated';
@@ -270,7 +269,9 @@ export function classifyRepo(probe: RepoProbe): RepoState {
   }
 
   if (identical) return 'updated';
-  if (src.head !== null && src.head === dst.head) return dst.dirty ? 'divergent' : 'outdated';
+  if (src.head === dst.head) return dst.dirty ? 'divergent' : 'outdated';
+  // A destination without commits has no history the source could lack: it only has work if it is dirty.
+  if (dst.head === null) return dst.dirty ? 'divergent' : 'outdated';
   if (probe.dstIsAncestor !== true || dst.dirty) return 'divergent';
   return 'outdated';
 }

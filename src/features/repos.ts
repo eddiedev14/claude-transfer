@@ -13,6 +13,7 @@ import {
   rmSync,
   statSync,
   utimesSync,
+  writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import * as p from '@clack/prompts';
@@ -25,7 +26,17 @@ import { detectDeps, realDepsEnv, runInstall, type DepInstall, type DepsDetectio
 import { buildMappings, rewriteTree } from '../core/jsonl-rewrite';
 import { defaultLockDeps } from '../core/lock';
 import { expandTilde, translateHome } from '../core/paths';
-import { assertNoDeletions, lastLine, renderPlan, type Plan, type PlanAction } from '../core/plan';
+import {
+  assertNoDeletions,
+  checkRsyncResult,
+  nothingRunnableMessage,
+  partialWarnings,
+  renderPlan,
+  RsyncFailedError,
+  stepWarnings,
+  type Plan,
+  type PlanAction,
+} from '../core/plan';
 import { LONG_ENCODED_DIR, resolveProjectDirName } from '../core/project-dir';
 import { findRecord, loadState, saveRecord, type SyncState } from '../core/state';
 import { ExitCode, FerryError } from '../errors';
@@ -40,7 +51,7 @@ import {
   type SyncContext,
   type SyncOverrides,
 } from './sync-common';
-import { rsyncStep, runRsyncStep, stepDetail, type RsyncStep } from './sync-steps';
+import { failureDetail, rsyncStep, runRsyncStep, stepDetail, type RsyncStep } from './sync-steps';
 
 /** A session modified more recently than this may still be written by the source (spec §7.5.3, R4). */
 export const ACTIVE_SESSION_SECONDS = 120;
@@ -75,7 +86,14 @@ export interface RecordStep {
   claudeVersion: string | null;
 }
 
-export type RepoStep = RsyncStep | SessionsStep | RecordStep;
+/** Re-links the git worktrees that live inside the copied repo to its new path. */
+export interface WorktreesStep {
+  type: 'worktrees';
+  srcPath: string;
+  dstPath: string;
+}
+
+export type RepoStep = RsyncStep | SessionsStep | WorktreesStep | RecordStep;
 
 export interface RepoPlanAction extends PlanAction<RepoStep> {
   srcPath: string;
@@ -218,6 +236,9 @@ export async function validateDestination(
 
   if (existsSync(path.join(dstPath, '.git'))) {
     const [mine, theirs] = await Promise.all([rootCommits(dst, dstPath), rootCommits(src, project.path)]);
+    // A repo without commits has no history to lose or to compare: the divergence rules
+    // (state.json record, dirty check) protect its working tree.
+    if (mine.length === 0) return null;
     return mine.some((commit) => theirs.includes(commit)) ? null : S.repos.dstOtherRepo;
   }
   return readdirSync(dstPath).length === 0 ? null : S.repos.dstNotEmpty;
@@ -272,12 +293,10 @@ async function stageSessions(
 
   const from = `${srcInv.home}/.claude/projects/${project.encodedDir}/`;
   const result = await src.rsyncPull([from], `${stagingDir}/`, { extraArgs: SESSION_FILTERS });
-  if (result.exitCode !== 0) {
-    throw new FerryError(S.plan.rsyncFailed(from, lastLine(result.stderr)), { exitCode: ExitCode.error, hint: S.plan.rsyncFailedHint });
-  }
+  const partial = checkRsyncResult(from, result);
 
   const dstEncoded = resolveProjectDirName(dstInv.home, dstPath);
-  const warnings: string[] = [];
+  const warnings: string[] = partial ? partialWarnings(partial) : [];
   const mappings = buildMappings({
     srcPath: project.path,
     dstPath,
@@ -310,6 +329,61 @@ function labels(selections: readonly RepoSelection[]): Map<string, string> {
   );
 }
 
+async function isLinkedWorktree(transport: Transport, repo: string): Promise<boolean> {
+  return (await transport.exec(['test', '-f', `${repo}/.git`], { timeoutMs: 60_000 })).exitCode === 0;
+}
+
+async function hasWorktrees(transport: Transport, repo: string): Promise<boolean> {
+  return (await transport.exec(['test', '-d', `${repo}/.git/worktrees`], { timeoutMs: 60_000 })).exitCode === 0;
+}
+
+/**
+ * Points the `.git` file of a copied linked worktree (`gitdir: <srcPath>/.git/worktrees/<n>`) at the destination
+ * repo. `git worktree repair` alone would trust a link that still resolves (the source path exists when both
+ * "machines" share a disk) and rewrite the admin files of the SOURCE repo, so this link is fixed first.
+ * The file was just written by the rsync step, which backed up whatever it replaced.
+ */
+function relinkGitFile(worktree: string, srcPath: string, dstPath: string): void {
+  const file = path.join(worktree, '.git');
+  const text = readFileSync(file, 'utf8');
+  const match = /^gitdir: (.+)$/m.exec(text);
+  const target = match?.[1]?.trim();
+  if (target === undefined || !target.startsWith(`${srcPath}/`)) return;
+  const tmp = `${file}.claude-transfer-${process.pid}.tmp`;
+  writeFileSync(tmp, text.replace(match![0], `gitdir: ${dstPath}${target.slice(srcPath.length)}`));
+  renameSync(tmp, file);
+}
+
+/**
+ * Worktrees keep absolute paths in both directions (`<worktree>/.git` -> repo, `.git/worktrees/<n>/gitdir` ->
+ * worktree). After the repo lands at another path, the worktree's `.git` file is pointed at the new repo and
+ * `git worktree repair`, run from the new location and given the new worktree paths, fixes the other direction.
+ * Only worktrees inside the repo are repaired (Claude Code creates them in `.claude/worktrees/`).
+ * Never throws: whatever fails comes back as warnings.
+ */
+export async function repairWorktrees(dst: Transport, srcPath: string, dstPath: string): Promise<string[]> {
+  const git = (...args: string[]) => ['git', '--no-optional-locks', '-C', dstPath, ...args];
+  try {
+    const list = await dst.exec(git('worktree', 'list', '--porcelain'), { timeoutMs: 60_000 });
+    if (list.exitCode !== 0) return [S.repos.worktreesNotRepaired(list.stderr.trim().split('\n').pop() ?? '')];
+    const wanted: string[] = [];
+    for (const line of list.stdout.split('\n').slice(1)) {
+      if (!line.startsWith('worktree ')) continue;
+      const listed = line.slice('worktree '.length);
+      const target = listed.startsWith(`${srcPath}/`) ? `${dstPath}${listed.slice(srcPath.length)}` : listed.startsWith(`${dstPath}/`) ? listed : null;
+      if (target === null) continue;
+      if ((await dst.exec(['test', '-d', target], { timeoutMs: 60_000 })).exitCode === 0) wanted.push(target);
+    }
+    if (wanted.length === 0) return [];
+    for (const worktree of wanted) relinkGitFile(worktree, srcPath, dstPath);
+    const repair = await dst.exec(['git', '-C', dstPath, 'worktree', 'repair', ...wanted], { timeoutMs: 60_000 });
+    if (repair.exitCode !== 0) return [S.repos.worktreesNotRepaired(repair.stderr.trim().split('\n').pop() ?? '')];
+    return [];
+  } catch (error) {
+    return [S.repos.worktreesNotRepaired((error as Error).message)];
+  }
+}
+
 const countDecision = (files: readonly StagedFile[], ...kinds: FileDecision[]): number => files.filter((f) => kinds.includes(f.decision)).length;
 
 /** Builds the dry-run plan (spec §6.2, §7.5). Stages sessions in the cache directory; touches nothing else. */
@@ -336,10 +410,21 @@ export async function buildRepoPlan(input: RepoPlanInput): Promise<RepoPlan> {
     const probe: RepoProbe = await probeRepo(src, dst, project, dstPath, record);
     const state = classifyRepo(probe);
 
-    const code = await rsyncStep(src, `${project.path}/`, `${dstPath}/`, [], false, [...input.excludes]);
-    const staged = await stageSessions(input, project, dstPath, path.join(input.stagingRoot, String(index)));
+    // A failed preview of this repo (e.g. unreadable root) must not take the others down with it.
+    let code: RsyncStep;
+    let staged: StagedSessions | null;
+    try {
+      code = await rsyncStep(src, `${project.path}/`, `${dstPath}/`, [], false, [...input.excludes]);
+      staged = await stageSessions(input, project, dstPath, path.join(input.stagingRoot, String(index)));
+    } catch (error) {
+      if (!(error instanceof RsyncFailedError)) throw error;
+      taken.delete(dstPath);
+      actions.push({ ...base, kind: 'skip', reason: S.repos.previewFailed(error.message) });
+      continue;
+    }
 
     const warnings = [...base.warnings];
+    if (await isLinkedWorktree(src, project.path)) warnings.push(S.repos.worktreeOfOther);
     const relocated = dstPath !== translateHome(project.path, srcInv.home, dstInv.home);
     if (relocated) warnings.push(S.repos.relocated);
     else if (srcInv.home !== dstInv.home) warnings.push(S.repos.homeDiffers);
@@ -355,6 +440,7 @@ export async function buildRepoPlan(input: RepoPlanInput): Promise<RepoPlan> {
     const memoryChanges = files.filter((f) => f.rel.startsWith('memory/') && (f.decision === 'add' || f.decision === 'replace')).length;
 
     const steps: RepoStep[] = [code];
+    if (dstPath !== project.path && (await hasWorktrees(src, project.path))) steps.push({ type: 'worktrees', srcPath: project.path, dstPath });
     if (staged) steps.push(staged.step);
     steps.push({ type: 'record', source: input.alias, srcPath: project.path, dstPath, claudeVersion: srcInv.claudeVersion });
     const detail = S.repos.detail(stepDetail([code]), sessionChanges - memoryChanges, memoryChanges);
@@ -364,7 +450,7 @@ export async function buildRepoPlan(input: RepoPlanInput): Promise<RepoPlan> {
     } else if (codeChanges + sessionChanges === 0) {
       if (divergentFiles > 0) {
         actions.push({ ...base, kind: 'divergent', reason: S.repos.divergentSessions(divergentFiles), warnings, steps });
-      } else actions.push({ ...base, kind: 'skip', reason: S.repos.upToDate, warnings });
+      } else actions.push({ ...base, kind: 'skip', reason: S.repos.upToDate, upToDate: true, warnings: [...warnings, ...stepWarnings([code])] });
     } else {
       if (divergentFiles > 0) warnings.push(S.repos.sessionsSkipped(divergentFiles));
       actions.push({ ...base, kind: state === 'missing' ? 'add' : 'update', detail, warnings, steps });
@@ -418,6 +504,8 @@ export interface RepoExecution {
   failed: { item: string; detail: string }[];
   /** Divergent session files that were left alone, per item. */
   skippedSessions: { item: string; count: number }[];
+  /** Problems met while running that did not stop the item (partial copies, worktrees not repaired). */
+  warnings: { item: string; text: string }[];
 }
 
 export interface RepoExecutionOptions {
@@ -439,7 +527,7 @@ export async function executeRepoPlan(
   options: RepoExecutionOptions,
 ): Promise<RepoExecution> {
   assertNoDeletions(plan);
-  const result: RepoExecution = { applied: [], failed: [], skippedSessions: [] };
+  const result: RepoExecution = { applied: [], failed: [], skippedSessions: [], warnings: [] };
   for (const action of plan.actions) {
     const forced = options.force || options.forced.has(action.item);
     const runnable = action.kind === 'add' || action.kind === 'update' || (action.kind === 'divergent' && forced);
@@ -449,7 +537,11 @@ export async function executeRepoPlan(
       // A failing step throws and skips the rest of this repo, so sessions never land without their code.
       for (const step of action.steps) {
         if (step.type === 'rsync') {
-          if (rsyncHasChanges(step)) await runRsyncStep(src, session, step, options.onOutput ? { onOutput: options.onOutput } : {});
+          if (rsyncHasChanges(step)) {
+            for (const text of await runRsyncStep(src, session, step, options.onOutput ? { onOutput: options.onOutput } : {})) result.warnings.push({ item: action.item, text });
+          }
+        } else if (step.type === 'worktrees') {
+          for (const text of await repairWorktrees(dst, step.srcPath, step.dstPath)) result.warnings.push({ item: action.item, text });
         } else if (step.type === 'sessions') {
           const applied = applySessionsStep(step, session, { forceDivergent: forced });
           if (applied.skippedDivergent > 0) result.skippedSessions.push({ item: action.item, count: applied.skippedDivergent });
@@ -468,7 +560,7 @@ export async function executeRepoPlan(
       }
       result.applied.push(action.item);
     } catch (error) {
-      result.failed.push({ item: action.item, detail: (error as Error).message });
+      result.failed.push({ item: action.item, detail: failureDetail(error) });
     }
   }
   return result;
@@ -700,7 +792,7 @@ export async function runSyncRepos(ctx: SyncContext, override?: SyncOverrides): 
       (a) => a.kind === 'add' || a.kind === 'update' || (a.kind === 'divergent' && (ctx.options.force || forced.has(a.item))),
     );
     if (runnable.length === 0) {
-      ctx.stdout(`${S.plan.nothingToDo}\n`);
+      ctx.stdout(`${nothingRunnableMessage(plan, { force: ctx.options.force })}\n`);
       return ExitCode.ok;
     }
 
@@ -733,6 +825,7 @@ export async function runSyncRepos(ctx: SyncContext, override?: SyncOverrides): 
       for (const warning of action.warnings) ctx.stdout(`! ${action.item}: ${warning}\n`);
     }
     for (const skipped of result.skippedSessions) ctx.stdout(`! ${skipped.item}: ${S.repos.sessionsSkipped(skipped.count)}\n`);
+    for (const warning of result.warnings) ctx.stdout(`! ${warning.item}: ${warning.text}\n`);
     for (const failure of result.failed) ctx.stderr(`✖ ${S.sync.failedItem(failure.item, failure.detail)}\n`);
     if (result.failed.length > 0) ctx.stderr(`${S.sync.failures(result.failed.length)}\n`);
     for (const action of plan.actions) {

@@ -53,10 +53,11 @@ export async function probeRepo(
     changeHash: null as string | null,
   };
   let dstIsAncestor: boolean | null = null;
-  if (dstFacts !== null && srcFacts.head !== null && dstFacts.head !== null) {
-    if (srcFacts.head !== dstFacts.head) {
+  if (dstFacts !== null) {
+    if (srcFacts.head !== null && dstFacts.head !== null && srcFacts.head !== dstFacts.head) {
       dstIsAncestor = await isAncestorOrEqual(src, project.path, dstFacts.head, srcFacts.head);
-    } else if (srcFacts.dirty && dstFacts.dirty) {
+    } else if (srcFacts.head === dstFacts.head && srcFacts.dirty && dstFacts.dirty) {
+      // Includes two repos without commits: the hash then covers only `git status`.
       const full = await readRepoFacts(src, project.path, { changeHash: true });
       srcFacts.changeHash = full?.changeHash ?? null;
     }

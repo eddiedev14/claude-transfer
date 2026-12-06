@@ -3,6 +3,11 @@
  * Code, comments and commits stay in English.
  */
 
+function listPaths(paths: string[], shown = 5): string {
+  const head = paths.slice(0, shown).map((p) => `«${p}»`).join(', ');
+  return paths.length > shown ? `${head} y ${paths.length - shown} más` : head;
+}
+
 export const S = {
   appName: 'claude-transfer',
 
@@ -134,13 +139,31 @@ Códigos de salida:
     counts: (add: number, update: number, skip: number, divergent: number): string =>
       `Plan: ${add} por agregar, ${update} por actualizar, ${skip} por saltar, ${divergent} divergentes. No se borra nada en el destino.`,
     rsyncFailedHint: 'Revisa que el origen siga encendido y accesible y que la ruta exista; luego vuelve a intentar.',
+    connectionLost:
+      'se perdió la conexión con el origen a mitad de la copia; vuelve a ejecutar el comando para continuar donde quedó (lo ya copiado no se repite)',
+    connectionLostHint: 'Revisa que el origen siga encendido, sin suspenderse y accesible por la red; luego vuelve a ejecutar el mismo comando.',
+    rsyncPermissionHint: 'Hay archivos o carpetas que el origen no deja leer. Corrige sus permisos o agrégalos a repos.excludes en la configuración y vuelve a intentar.',
     rsyncFailed: (from: string, detail: string): string => `rsync no pudo leer ${from}${detail ? `: ${detail}` : ''}`,
+    unreadablePaths: (paths: string[]): string =>
+      `no pude leer ${listPaths(paths)} (permisos u otro error); se copia todo lo demás. Para ignorarlo agrégalo a repos.excludes en la configuración`,
+    vanishedPaths: (paths: string[]): string => `desaparecieron del origen durante la copia: ${listPaths(paths)}`,
+    partialUnknown: (detail: string): string => `rsync terminó con una copia parcial${detail ? ` (${detail})` : ''}; se copia todo lo demás`,
     files: (added: number, updated: number): string => `${added} nuevos, ${updated} cambiados`,
     dryRun: 'Modo --dry-run: no escribí nada.',
     confirm: '¿Aplico este plan?',
     needsConfirm: 'Hace falta confirmar el plan y no hay terminal interactiva.',
     needsConfirmHint: 'Usa --yes para aplicarlo sin preguntar o --dry-run para solo verlo.',
     nothingToDo: 'Todo está al día: no hay nada que copiar.',
+    nothingRunnable: (divergent: number, skipped: number): string =>
+      [
+        'No hay nada que copiar ahora.',
+        divergent > 0
+          ? `${divergent} ${divergent === 1 ? 'elemento se saltó porque diverge' : 'elementos se saltaron porque divergen'} del origen: usa --force (o elígelos en la TUI) para aplicarlos con backup.`
+          : null,
+        skipped > 0 ? `${skipped} ${skipped === 1 ? 'elemento se saltó' : 'elementos se saltaron'} por el motivo indicado en el plan.` : null,
+      ]
+        .filter((part) => part !== null)
+        .join(' '),
     noneSelected: 'No elegiste nada. No cambié nada.',
     unknownItems: (names: string[]): string => `No encuentro en el origen: ${names.join(', ')}.`,
     unknownItemsHint: 'Revisa los nombres con claude-transfer status.',
@@ -273,6 +296,9 @@ Códigos de salida:
     dstIsFile: 'la ruta destino es un archivo',
     dstNotEmpty: 'ya existe una carpeta con otro contenido que no es este repo',
     dstOtherRepo: 'ya existe otro repo (sin commits en común) en esa ruta',
+    previewFailed: (detail: string): string => `no pude preparar la copia: ${detail}`,
+    worktreeOfOther: 'es un worktree de git: su repo principal también debe sincronizarse a la ruta equivalente para que funcione',
+    worktreesNotRepaired: (detail: string): string => `no pude reparar los worktrees de git (${detail}); ejecuta «git worktree repair» en el destino`,
     dstTaken: 'esa ruta ya está asignada a otro repo en esta ejecución',
     dstSkip: (reason: string): string => `ruta destino no válida: ${reason}`,
     relocated: 'con reubicación: reescribo las rutas en sesiones y memoria',

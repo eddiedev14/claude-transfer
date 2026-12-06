@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -14,14 +14,16 @@ import {
   compareSessionContent,
   decideStagedFiles,
   parseRepoArg,
+  repairWorktrees,
   runSyncRepos,
   validateDestination,
 } from '../src/features/repos';
 import type { SyncContext, SyncOptions } from '../src/features/sync-common';
 import { LocalTransport } from '../src/transport/local';
+import type { RsyncOptions } from '../src/transport/types';
 import { createTheme } from '../src/ui/theme';
 import { createPair, type Pair } from './helpers/destination-home';
-import { git, makeGitRepo, sessionLines } from './helpers/fixture-home';
+import { git, makeGitRepo, sessionLines, writeSession } from './helpers/fixture-home';
 
 let pair: Pair;
 let outside: string;
@@ -442,5 +444,224 @@ describe('status uses state.json (spec §7.5.3)', () => {
     expect(await stateOf(null)).toBe('divergent'); // record says "clean at an unknown HEAD": the destination moved
     expect(await stateOf(git(dstRepo, 'rev-parse', 'HEAD'))).toBe('outdated');
     expect((await collectStatus(src, dst)).report.repos.find((r) => r.srcPath === spaced)?.state).toBe('divergent');
+  });
+});
+
+describe('sync repos: a repo without commits', () => {
+  let fresh: string;
+  const first = async () => runInventory(src).then((inv) => inv.projects.find((p) => p.path === fresh));
+
+  beforeEach(() => {
+    fresh = path.join(pair.src.home, 'Repos', 'fresh');
+    mkdirSync(fresh, { recursive: true });
+    git(fresh, 'init', '-q', '-b', 'main');
+    writeFileSync(path.join(fresh, 'index.js'), 'one\n');
+    writeSession(pair.src.home, fresh, 'abababab-0000-0000-0000-000000000001', sessionLines(fresh, 'abababab-0000-0000-0000-000000000001'));
+  });
+
+  it('the destination of an earlier sync is accepted as the same repo (no history to compare)', async () => {
+    const proj = (await first())!;
+    expect(proj.git.head).toBeNull();
+    const dstFresh = pair.dstPath(fresh);
+    mkdirSync(dstFresh, { recursive: true });
+    git(dstFresh, 'init', '-q', '-b', 'main');
+    expect(await validateDestination(src, dst, proj, dstFresh, new Set())).toBeNull();
+  });
+
+  it('syncs again after the first copy: "update", never "ruta destino no válida" or divergent', async () => {
+    expect(await sync({ only: ['fresh'] })).toBe(0);
+    const dstFresh = pair.dstPath(fresh);
+    expect(read(path.join(dstFresh, 'index.js'))).toBe('one\n');
+
+    writeFileSync(path.join(fresh, 'x.js'), 'two\n');
+    out.length = 0;
+    expect(await sync({ only: ['fresh'] })).toBe(0);
+    const text = out.join('');
+    expect(text).not.toContain('ruta destino no válida');
+    expect(text).not.toContain('⚠ divergente');
+    expect(read(path.join(dstFresh, 'x.js'))).toBe('two\n');
+  });
+
+  it('the source commits for the first time after the last sync: still an update', async () => {
+    await sync({ only: ['fresh'] });
+    git(fresh, 'add', '-A');
+    git(fresh, 'commit', '-q', '-m', 'first');
+    out.length = 0;
+    expect(await sync({ only: ['fresh'] })).toBe(0);
+    expect(out.join('')).not.toContain('ruta destino no válida');
+    expect(out.join('')).not.toContain('⚠ divergente');
+    expect(git(pair.dstPath(fresh), 'rev-parse', 'HEAD')).toBe(git(fresh, 'rev-parse', 'HEAD'));
+  });
+
+  it('work done in the destination after the sync is still protected (divergent)', async () => {
+    await sync({ only: ['fresh'] });
+    writeFileSync(path.join(pair.dstPath(fresh), 'mine.js'), 'mine\n');
+    writeFileSync(path.join(fresh, 'x.js'), 'two\n');
+    out.length = 0;
+    expect(await sync({ only: ['fresh'] })).toBe(0);
+    expect(out.join('')).toContain('⚠ divergente');
+    expect(existsSync(path.join(pair.dstPath(fresh), 'x.js'))).toBe(false);
+  });
+});
+
+describe('sync repos: unreadable files and failing previews', () => {
+  const locked = () => path.join(pair.src.projects.dirty, 'mysql-data');
+  const lock = () => {
+    mkdirSync(path.join(locked(), 'db'), { recursive: true });
+    writeFileSync(path.join(locked(), 'db', 'f'), 'x');
+    chmodSync(locked(), 0o000);
+  };
+  afterEach(() => {
+    // rsync recreates the unreadable directory in the destination too.
+    for (const dir of [locked(), pair.dstPath(locked())]) if (existsSync(dir)) chmodSync(dir, 0o755);
+  });
+
+  it('dry run: exit code 23 is a warning on that repo, and the other repos are still planned', async () => {
+    lock();
+    expect(await sync({ dryRun: true, only: ['dirty-repo', 'app'] })).toBe(0);
+    expect(err.join('')).toBe('');
+    const text = out.join('');
+    expect(text).toMatch(/dirty-repo\s+(agregar|actualizar)/);
+    expect(text).toMatch(/app\s+\S+/);
+    expect(text).toContain('! dirty-repo: no pude leer «mysql-data»');
+    expect(text).toContain('repos.excludes');
+  });
+
+  it('execution copies everything else, keeps going (sessions, record) and reports the warning in the summary', async () => {
+    lock();
+    rmSync(pair.dstPath(pair.src.projects.dirty), { recursive: true, force: true });
+    expect(await sync({ only: ['dirty-repo'] })).toBe(0);
+    const dstDirty = pair.dstPath(pair.src.projects.dirty);
+    expect(read(path.join(dstDirty, 'wip.txt'))).toBe('work in progress\n');
+    expect(existsSync(path.join(dstDirty, 'mysql-data', 'db', 'f'))).toBe(false);
+    // rsync recreated the unreadable directory empty with mode 000: the owner gets access back, nothing is deleted.
+    expect(statSync(path.join(dstDirty, 'mysql-data')).mode & 0o777).toBe(0o700);
+    expect(readdirSync(path.join(dstDirty, 'mysql-data'))).toEqual([]);
+    expect(existsSync(path.join(dstProjectDir(dstDirty), 'cccccccc-0000-0000-0000-000000000001.jsonl'))).toBe(true);
+    expect(loadState(paths).records).toHaveLength(1);
+    const summary = out.join('').split('Repos copiados')[1]!;
+    expect(summary).toContain('! dirty-repo: no pude leer «mysql-data»');
+    expect(err.join('')).toBe('');
+  });
+
+  it('an unreadable directory that has content in the destination is left alone (only empty ones are opened, nothing is deleted)', async () => {
+    lock();
+    const dstLocked = pair.dstPath(locked());
+    mkdirSync(dstLocked, { recursive: true });
+    writeFileSync(path.join(dstLocked, 'mine.txt'), 'only here\n');
+    expect(await sync({ only: ['dirty-repo'], force: true })).toBe(0);
+    // rsync -a copied the source's mode 000 onto the existing directory; with content in it we do not touch that.
+    expect(statSync(dstLocked).mode & 0o777).toBe(0);
+    chmodSync(dstLocked, 0o755);
+    expect(read(path.join(dstLocked, 'mine.txt'))).toBe('only here\n');
+  });
+
+  it('a lost connection (rsync exit 12) is reported as such in the preview and in execution; the run fails with exit 1', async () => {
+    class Dropping extends LocalTransport {
+      override async rsyncPull(remotePaths: readonly string[], localDest: string, options?: RsyncOptions) {
+        if (remotePaths[0] === `${pair.src.projects.dirty}/`) {
+          return { stdout: '', stderr: 'rsync: connection unexpectedly closed\nrsync error: error in rsync protocol data stream (code 12) at io.c(228)', exitCode: 12 };
+        }
+        return super.rsyncPull(remotePaths, localDest, options);
+      }
+    }
+    const dropping = new Dropping({ home: pair.src.home });
+    // Preview: nothing is planned, the whole run stops with the connection message and hint.
+    await expect(runSyncRepos(ctx({ dryRun: true, only: ['dirty-repo'] }), { src: dropping, dst, lockDeps: quiet, claudeBin: null })).rejects.toMatchObject({
+      exitCode: 1,
+      message: expect.stringContaining('se perdió la conexión con el origen'),
+      hint: expect.stringContaining('encendido'),
+    });
+
+    // Execution: the preview passed (dry run on the real transport), then the link drops while copying.
+    class DropsWhenCopying extends LocalTransport {
+      override async rsyncPull(remotePaths: readonly string[], localDest: string, options?: RsyncOptions) {
+        if (!options?.dryRun && remotePaths[0] === `${pair.src.projects.dirty}/`) {
+          return { stdout: '', stderr: 'rsync error: timeout in data send/receive (code 30)', exitCode: 30 };
+        }
+        return super.rsyncPull(remotePaths, localDest, options);
+      }
+    }
+    rmSync(pair.dstPath(pair.src.projects.dirty), { recursive: true, force: true });
+    const result = await runSyncRepos(ctx({ only: ['dirty-repo'] }), { src: new DropsWhenCopying({ home: pair.src.home }), dst, lockDeps: quiet, claudeBin: null });
+    expect(result).toBe(1);
+    const failure = err.join('');
+    expect(failure).toContain('dirty-repo: se perdió la conexión con el origen a mitad de la copia');
+    expect(failure).toContain('encendido');
+    expect(failure).not.toContain('no pudo leer');
+  });
+
+  it('a repo whose preview fails for another reason becomes a skip with a reason; the others are planned', async () => {
+    class Flaky extends LocalTransport {
+      override async rsyncPull(remotePaths: readonly string[], localDest: string, options?: RsyncOptions) {
+        if (remotePaths[0] === `${pair.src.projects.dirty}/`) {
+          return { stdout: '', stderr: 'rsync: [sender] some odd failure\nrsync error: error in file IO (code 11) at x.c', exitCode: 11 };
+        }
+        return super.rsyncPull(remotePaths, localDest, options);
+      }
+    }
+    const flaky = new Flaky({ home: pair.src.home });
+    expect(await runSyncRepos(ctx({ dryRun: true, only: ['dirty-repo', 'only-in-json'] }), { src: flaky, dst, lockDeps: quiet, claudeBin: null })).toBe(0);
+    const text = out.join('');
+    expect(text).toMatch(/dirty-repo\s+saltar\s+no pude preparar la copia/);
+    expect(text).toMatch(/only-in-json\s+(agregar|actualizar)/);
+  });
+});
+
+describe('sync repos: divergent items are not "up to date"', () => {
+  it('prints that the divergent items were skipped and how to apply them (never "Todo está al día")', async () => {
+    const spaced = pair.src.projects.spaced;
+    expect(await sync({ only: ['app con espacios'] })).toBe(0);
+    const text = out.join('');
+    expect(text).toContain('⚠ divergente');
+    expect(text).not.toContain('Todo está al día');
+    expect(text).toContain('1 elemento se saltó porque diverge');
+    expect(text).toContain('--force');
+    expect(git(pair.dstPath(spaced), 'rev-parse', 'HEAD')).not.toBe(git(spaced, 'rev-parse', 'HEAD'));
+  });
+
+  it('still says "al día" when everything is really in sync', async () => {
+    const dirty = pair.src.projects.dirty;
+    execFileSync('find', [path.join(dirty, '.git'), '-exec', 'touch', '-d', '2020-01-01', '{}', '+']);
+    await sync({ only: ['dirty-repo'] });
+    out.length = 0;
+    expect(await sync({ only: ['dirty-repo'] })).toBe(0);
+    expect(out.join('')).toContain('Todo está al día');
+  });
+});
+
+describe('sync repos: git worktrees', () => {
+  const app = () => pair.src.projects.app;
+
+  it('relocated repo: worktrees inside it are re-linked to the new path (both directions)', async () => {
+    git(app(), 'worktree', 'add', '-q', '-b', 'feat', '.claude/worktrees/feat');
+    const srcAdmin = path.join(app(), '.git', 'worktrees', 'feat', 'gitdir');
+    const srcLink = path.join(app(), '.claude', 'worktrees', 'feat', '.git');
+    const [adminBefore, linkBefore] = [read(srcAdmin), read(srcLink)];
+    const target = path.join(pair.dst.home, 'Code', 'app-moved');
+    expect(await sync({ repo: [`${app()}=${target}`] })).toBe(0);
+    // The source (reachable here because both homes share a disk) is never modified.
+    expect([read(srcAdmin), read(srcLink)]).toEqual([adminBefore, linkBefore]);
+
+    const worktree = path.join(target, '.claude', 'worktrees', 'feat');
+    expect(read(path.join(worktree, '.git')).trim()).toBe(`gitdir: ${path.join(target, '.git', 'worktrees', 'feat')}`);
+    expect(read(path.join(target, '.git', 'worktrees', 'feat', 'gitdir')).trim()).toBe(path.join(worktree, '.git'));
+    expect(git(worktree, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat');
+    const list = git(target, 'worktree', 'list', '--porcelain');
+    expect(list).toContain(`worktree ${worktree}`);
+    expect(list).not.toContain(`${app()}/.claude`); // the external app-worktree is out of scope
+    expect(err.join('')).toBe('');
+    expect(out.join('')).not.toContain('no pude reparar');
+  });
+
+  it('a failing repair is a warning, never an exception', async () => {
+    const warnings = await repairWorktrees(dst, '/no/such/src', path.join(pair.dst.home, 'not-a-repo'));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('no pude reparar los worktrees');
+  });
+
+  it('warns when a selected project is itself a linked worktree', async () => {
+    expect(await sync({ dryRun: true, only: ['app-worktree'] })).toBe(0);
+    expect(out.join('')).toContain('! app-worktree: es un worktree de git');
   });
 });

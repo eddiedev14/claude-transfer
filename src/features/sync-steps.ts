@@ -1,7 +1,8 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { BackupSession } from '../core/backup';
-import { lastLine, previewRsync, type ItemizeSummary } from '../core/plan';
+import { checkRsyncResult, partialWarnings, previewRsync, type ItemizeSummary, type PartialTransfer } from '../core/plan';
+import { FerryError } from '../errors';
 import type { Transport } from '../transport/types';
 import { S } from '../ui/strings';
 
@@ -45,13 +46,44 @@ export function stepDetail(steps: readonly { type: string }[]): string {
   return S.plan.files(added, updated);
 }
 
-/** Runs one planned rsync with backup of whatever it overwrites. `to` is a directory (trailing slash) or a target dir for a single file. */
+/** Text for a failed item: the message, plus the next step when the error carries one. */
+export function failureDetail(error: unknown): string {
+  const message = (error as Error).message;
+  return error instanceof FerryError && error.hint ? `${message}. ${error.hint}` : message;
+}
+
+/**
+ * rsync recreates a directory it could not read at the source as an empty one with the source's mode
+ * (often 000): an inaccessible folder in the user's tree that later copies cannot write into. Gives the owner
+ * access back (0700) when that directory is empty. Never deletes anything; a directory with content is left as it was.
+ */
+function openEmptyUnreadableDirs(step: RsyncStep, partial: PartialTransfer): void {
+  if (partial.root === '') return;
+  for (const unreadable of partial.unreadable) {
+    if (!unreadable.startsWith(partial.root)) continue;
+    const dir = path.join(step.to, unreadable.slice(partial.root.length));
+    try {
+      const stat = lstatSync(dir);
+      if (!stat.isDirectory() || (stat.mode & 0o700) === 0o700) continue;
+      chmodSync(dir, 0o700);
+      if (readdirSync(dir).length > 0) chmodSync(dir, stat.mode & 0o7777);
+    } catch {
+      // Not there, or not ours to change: nothing to fix.
+    }
+  }
+}
+
+/**
+ * Runs one planned rsync with backup of whatever it overwrites. `to` is a directory (trailing slash) or a target dir for a single file.
+ * A partial transfer (exit 23/24: unreadable or vanished files) is not a failure: the rest was copied and
+ * the returned warnings name what was left out.
+ */
 export async function runRsyncStep(
   src: Transport,
   session: BackupSession,
   step: RsyncStep,
   options: { onOutput?: (chunk: string) => void } = {},
-): Promise<void> {
+): Promise<string[]> {
   const target = step.to.replace(/\/+$/, '');
   mkdirSync(step.to.endsWith('/') ? target : path.dirname(target), { recursive: true });
   const result = await src.rsyncPull([step.from], step.to, {
@@ -61,5 +93,8 @@ export async function runRsyncStep(
     ...(options.onOutput ? { progress: true, onOutput: options.onOutput } : {}),
   });
   session.recordRsyncBackups(step.to);
-  if (result.exitCode !== 0) throw new Error(lastLine(result.stderr) || `rsync exit ${result.exitCode}`);
+  const partial = checkRsyncResult(step.from, result);
+  if (!partial) return [];
+  openEmptyUnreadableDirs(step, partial);
+  return partialWarnings(partial);
 }

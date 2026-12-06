@@ -8,7 +8,7 @@ import { deepEqual } from '../core/diff';
 import { runInventory, type Inventory } from '../core/inventory';
 import { defaultLockDeps } from '../core/lock';
 import { expandTilde, translateHome } from '../core/paths';
-import { assertNoDeletions, countPlan, lastLine, renderPlan, runnableActions, type PlanAction } from '../core/plan';
+import { assertNoDeletions, countPlan, lastLine, nothingRunnableMessage, renderPlan, runnableActions, type PlanAction } from '../core/plan';
 import { mergeSettings } from '../core/settings-merge';
 import { ExitCode, FerryError } from '../errors';
 import { runProcess } from '../transport/run';
@@ -16,7 +16,7 @@ import type { Transport } from '../transport/types';
 import { celebration, renderFerry } from '../ui/ferry';
 import { S } from '../ui/strings';
 import { guardClaudeClosed, openTransports, requireConfirmation, type SyncContext, type SyncOverrides } from './sync-common';
-import { rsyncChanges, rsyncStep, runRsyncStep, stepDetail, type RsyncStep } from './sync-steps';
+import { failureDetail, rsyncChanges, rsyncStep, runRsyncStep, stepDetail, type RsyncStep } from './sync-steps';
 
 /** Selectable elements of `sync config`; also the valid values for --only. */
 export const CONFIG_GROUPS = ['CLAUDE.md', 'settings.json', 'hooks', 'keybindings.json', 'agents', 'commands', 'output-styles', 'mcp'] as const;
@@ -134,6 +134,7 @@ export async function buildConfigPlan(input: ConfigPlanInput): Promise<ConfigPla
     item,
     kind: 'skip',
     reason: S.config.upToDate,
+    upToDate: true,
     warnings,
     steps: [],
   });
@@ -275,6 +276,8 @@ export interface ConfigResult {
   failed: { item: string; detail: string }[];
   /** MCP servers added with emptied fields the person has to fill in. */
   pendingSecrets: { name: string; fields: string[] }[];
+  /** Partial copies (unreadable or vanished files) that did not stop the item. */
+  warnings: { item: string; text: string }[];
 }
 
 export async function executeConfigPlan(
@@ -285,11 +288,11 @@ export async function executeConfigPlan(
   options: { force?: boolean } = {},
 ): Promise<ConfigResult> {
   assertNoDeletions(plan);
-  const result: ConfigResult = { applied: [], failed: [], pendingSecrets: [] };
+  const result: ConfigResult = { applied: [], failed: [], pendingSecrets: [], warnings: [] };
   for (const action of runnableActions(plan, options)) {
     try {
       for (const step of action.steps) {
-        if (step.type === 'rsync') await runRsyncStep(src, session, step);
+        if (step.type === 'rsync') for (const text of await runRsyncStep(src, session, step)) result.warnings.push({ item: action.item, text });
         else if (step.type === 'settings') writeSettings(session, step.file, step.text);
         else {
           await runMcp(deps.cli, session, deps.dstHome, step);
@@ -298,7 +301,7 @@ export async function executeConfigPlan(
       }
       result.applied.push(action.item);
     } catch (error) {
-      result.failed.push({ item: action.item, detail: (error as Error).message });
+      result.failed.push({ item: action.item, detail: failureDetail(error) });
     }
   }
   return result;
@@ -384,7 +387,7 @@ export async function runSyncConfig(ctx: SyncContext, override?: SyncOverrides):
     }
     const runnable = runnableActions(plan, { force: ctx.options.force });
     if (runnable.length === 0) {
-      ctx.stdout(`${S.plan.nothingToDo}\n`);
+      ctx.stdout(`${nothingRunnableMessage(plan, { force: ctx.options.force })}\n`);
       return ExitCode.ok;
     }
 
@@ -416,6 +419,7 @@ export async function runSyncConfig(ctx: SyncContext, override?: SyncOverrides):
       for (const pending of result.pendingSecrets) ctx.stdout(`${S.config.fillIn(pending.name, pending.fields)}\n`);
       ctx.stdout(`${S.config.fillInHow}\n`);
     }
+    for (const warning of result.warnings) ctx.stdout(`! ${warning.item}: ${warning.text}\n`);
     for (const failure of result.failed) ctx.stderr(`✖ ${S.sync.failedItem(failure.item, failure.detail)}\n`);
     if (result.failed.length > 0) {
       ctx.stderr(`${S.sync.failures(result.failed.length)}\n`);
