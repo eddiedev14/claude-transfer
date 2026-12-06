@@ -428,10 +428,15 @@ Elementos seleccionables:
 
 Un repo existente en el destino es **divergente** si se cumple cualquiera de estas condiciones:
 
-- **Hay registro en `state.json`** de la última sincronización de ese par (origen, destino), y el `HEAD` o el hash de cambios locales del destino (`sha256(git status --porcelain=v1 -z + git diff HEAD --binary)`) difiere del registrado. Es decir, alguien trabajó en el destino.
+- **Hay registro en `state.json`** de la última sincronización de ese par (origen, destino), y el `HEAD` o el hash de cambios locales del destino (`sha256(git status --porcelain=v1 -z + git diff-index -p --binary --no-ext-diff --no-textconv HEAD)`) difiere del registrado. Es decir, alguien trabajó en el destino.
 - **No hay registro**, y ocurre alguna de estas cosas:
   - el `HEAD` del destino no es ancestro ni igual al `HEAD` del origen (se verifica en el origen con `git merge-base --is-ancestor`; si el commit no existe allá, es divergente);
   - el destino tiene cambios sin commitear.
+
+Notas sobre el hash:
+
+- Se usa `git diff-index` y no `git diff`: este último reescribe `.git/index` aunque se pase `--no-optional-locks` cuando el índice tiene datos de stat obsoletos (por ejemplo, justo después de copiar el repo con rsync). Eso modificaría el repo del origen y del destino al solo leerlos. `diff-index -p` genera el mismo parche y no escribe. Todos los comandos git de lectura llevan `--no-optional-locks`.
+- Límite conocido: los archivos **sin trackear** solo aparecen en el hash por su nombre (`git status`), no por su contenido. Editar uno en el destino tras una sincronización no se detecta como trabajo propio. No hay pérdida de datos, porque todo archivo sobrescrito se respalda.
 
 Los divergentes se saltan por defecto (⚠️ en el plan). Con `--force` o confirmación explícita en la TUI, se procede con backup completo de los archivos que cambien.
 
