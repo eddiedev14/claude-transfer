@@ -16,8 +16,6 @@
 
 Sirve para un caso concreto: tienes un equipo con Claude Code completo (skills, plugins, `CLAUDE.md`, configuración, repos con su memoria y sus sesiones) y otro desactualizado. Desde el desactualizado ejecutas `claude-transfer`, que se conecta al completo y trae lo que elijas. Al terminar, `claude --resume` en el destino abre la sesión que empezaste en el origen.
 
-> Esta versión no incluye GIF ni captura de la interfaz. El bloque de arriba es el arte real de Ferry; el menú se describe más abajo.
-
 ## Qué se sincroniza y qué no
 
 | Se sincroniza                                                          | Cómo                                                                                                                                                                                                          |
