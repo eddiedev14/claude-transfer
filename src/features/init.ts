@@ -161,14 +161,14 @@ async function establishConnection(
           break;
         }
         case 'dns':
-          throw new FerryError(S.init.dnsTip, { exitCode: ExitCode.connection });
+          throw new FerryError(S.init.dnsTip, { exitCode: ExitCode.connection, hint: S.init.dnsTipHint });
         case 'hostkey-changed':
           throw new FerryError(S.init.hostKey.changed, { exitCode: ExitCode.connection, hint: S.init.hostKey.changedHint });
         case 'hostkey-unknown': {
           // The one place BatchMode is off: ssh itself asks the person to confirm the fingerprint.
           p.log.info(S.init.hostKey.unknown);
           const code = await runInteractive('ssh', interactiveSshArgs(current));
-          if (code === 255) throw new FerryError(S.init.hostKey.failed, { exitCode: ExitCode.connection });
+          if (code === 255) throw new FerryError(S.init.hostKey.failed, { exitCode: ExitCode.connection, hint: S.init.hostKey.failedHint });
           break;
         }
         case 'denied': {
@@ -181,7 +181,7 @@ async function establishConnection(
             if (!ask(await p.confirm({ message: S.init.denied.createKey, initialValue: true }))) return null;
             mkdirSync(path.dirname(keyPath), { recursive: true, mode: 0o700 });
             const keygen = await runInteractive('ssh-keygen', ['-t', 'ed25519', '-f', keyPath]);
-            if (keygen !== 0) throw new FerryError(S.init.denied.keygenFailed, { exitCode: ExitCode.error });
+            if (keygen !== 0) throw new FerryError(S.init.denied.keygenFailed, { exitCode: ExitCode.error, hint: S.init.denied.keygenFailedHint });
             current = { ...current, identityFile: DEFAULT_IDENTITY };
           }
           if (!ask(await p.confirm({ message: S.init.denied.copyKey, initialValue: true }))) return null;
@@ -190,12 +190,12 @@ async function establishConnection(
             '-p', String(current.port),
             sshDestination(current),
           ]);
-          if (copy !== 0) throw new FerryError(S.init.denied.copyFailed, { exitCode: ExitCode.connection });
+          if (copy !== 0) throw new FerryError(S.init.denied.copyFailed, { exitCode: ExitCode.connection, hint: S.init.denied.copyFailedHint });
           copiedKey = true;
           break;
         }
         default:
-          throw new FerryError(S.init.unknownSsh(lastLine(error.stderr)), { exitCode: ExitCode.connection });
+          throw new FerryError(S.init.unknownSsh(lastLine(error.stderr)), { exitCode: ExitCode.connection, hint: S.init.unknownSshHint });
       }
     }
   }

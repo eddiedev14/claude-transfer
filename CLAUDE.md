@@ -6,7 +6,7 @@ CLI con TUI en español (mascota **Ferry**). Replica el entorno de Claude Code d
 
 ## Estado
 
-Proyecto en fase de implementación desde cero. Sigue los hitos M0 → M8 de la spec (§11), en orden. Cada hito termina con `npm run check` en verde.
+Hitos M0 → M8 de la spec (§11) implementados. Pendiente: la prueba manual de extremo a extremo contra un origen real (spec §8) y la aprobación del autor. Cada cambio termina con `npm run check` en verde.
 
 ## Stack
 

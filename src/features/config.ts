@@ -332,7 +332,7 @@ export async function runSyncConfig(ctx: SyncContext, override?: SyncOverrides):
       spin?.message(S.sync.reading);
       [srcInv, dstInv] = await Promise.all([runInventory(src), runInventory(dst)]);
     } catch (error) {
-      spin?.error();
+      spin?.error(S.transport.stepFailed);
       throw error;
     }
 

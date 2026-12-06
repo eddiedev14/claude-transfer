@@ -32,7 +32,9 @@ export async function runProcess(file: string, args: readonly string[], options:
 
   const name = path.basename(file);
   if (result.timedOut) {
-    throw new TransportError('timeout', S.transport.timeout(name, Math.round((options.timeoutMs ?? DEFAULT_TIMEOUT_MS) / 1000)));
+    throw new TransportError('timeout', S.transport.timeout(name, Math.round((options.timeoutMs ?? DEFAULT_TIMEOUT_MS) / 1000)), {
+      hint: S.transport.timeoutHint,
+    });
   }
   if (result.exitCode === undefined) {
     throw new TransportError('spawn', S.transport.spawnFailed(name, result.shortMessage ?? 'error desconocido'), {

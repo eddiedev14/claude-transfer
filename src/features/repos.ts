@@ -273,7 +273,7 @@ async function stageSessions(
   const from = `${srcInv.home}/.claude/projects/${project.encodedDir}/`;
   const result = await src.rsyncPull([from], `${stagingDir}/`, { extraArgs: SESSION_FILTERS });
   if (result.exitCode !== 0) {
-    throw new FerryError(S.plan.rsyncFailed(from, lastLine(result.stderr)), { exitCode: ExitCode.error });
+    throw new FerryError(S.plan.rsyncFailed(from, lastLine(result.stderr)), { exitCode: ExitCode.error, hint: S.plan.rsyncFailedHint });
   }
 
   const dstEncoded = resolveProjectDirName(dstInv.home, dstPath);
@@ -574,7 +574,7 @@ export async function runSyncRepos(ctx: SyncContext, override?: SyncOverrides): 
       if (ctx.interactive) spin?.message(`${S.sync.reading} ${S.repos.sizing}`);
       [srcInv, dstInv] = await Promise.all([readSourceInventory(src, ctx), runInventory(dst)]);
     } catch (error) {
-      spin?.error();
+      spin?.error(S.transport.stepFailed);
       throw error;
     }
     spin?.stop(S.sync.reading);
@@ -672,7 +672,7 @@ export async function runSyncRepos(ctx: SyncContext, override?: SyncOverrides): 
         onStage: (name) => spin?.message(S.repos.staging(name)),
       });
     } catch (error) {
-      spin?.error();
+      spin?.error(S.transport.stepFailed);
       throw error;
     }
     spin?.stop(S.sync.planning);

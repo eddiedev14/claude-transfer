@@ -135,7 +135,7 @@ export async function previewRsync(
   try {
     const result = await source.rsyncPull([from], dest, { ...options, dryRun: true, itemize: true, partial: false });
     if (result.exitCode !== 0) {
-      throw new FerryError(S.plan.rsyncFailed(from, lastLine(result.stderr)), { exitCode: ExitCode.error });
+      throw new FerryError(S.plan.rsyncFailed(from, lastLine(result.stderr)), { exitCode: ExitCode.error, hint: S.plan.rsyncFailedHint });
     }
     const summary = parseItemize(result.stdout, { contentOnly: contentOnly === true });
     if (summary.deletions.length > 0) throw new Error(`rsync dry run reported deletions for ${to}`);

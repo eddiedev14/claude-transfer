@@ -298,11 +298,11 @@ export async function runSyncPlugins(ctx: SyncContext, override?: SyncOverrides)
       spin?.message(S.sync.reading);
       [srcInv, dstInv] = await Promise.all([runInventory(src), runInventory(dst)]);
     } catch (error) {
-      spin?.error();
+      spin?.error(S.transport.stepFailed);
       throw error;
     }
     if (!parseInstalledPlugins(srcInv.plugins.installed).recognized) {
-      spin?.error();
+      spin?.error(S.transport.stepFailed);
       throw new FerryError(S.plugins.unrecognized, { hint: S.plugins.unrecognizedHint });
     }
 

@@ -252,7 +252,7 @@ export async function runStatus(ctx: StatusContext, override?: { src: Transport;
         records: { source: alias, state: loadState(ctx.paths) },
       });
     } catch (error) {
-      spin?.error();
+      spin?.error(S.transport.stepFailed);
       throw error;
     }
     spin?.stop(S.status.done);
@@ -263,6 +263,6 @@ export async function runStatus(ctx: StatusContext, override?: { src: Transport;
     ctx.stdout(renderStatus(result, alias, ctx.theme));
     return 0;
   } finally {
-    await src.close();
+    if (!override) await src.close(); // an injected (shared) connection belongs to the caller
   }
 }

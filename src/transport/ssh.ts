@@ -109,7 +109,10 @@ export class SshTransport implements Transport {
   private fail(stderr: string): TransportError {
     const kind = classifySshFailure(stderr);
     const detail = lastLine(stderr);
-    return new TransportError(kind, detail ? `${S.transport.sshFailed} (${detail})` : S.transport.sshFailed, { stderr });
+    return new TransportError(kind, detail ? `${S.transport.sshFailed} (${detail})` : S.transport.sshFailed, {
+      stderr,
+      ...(S.transport.sshHints[kind] === undefined ? {} : { hint: S.transport.sshHints[kind] }),
+    });
   }
 
   async exec(cmd: readonly string[], options: ExecOptions = {}): Promise<ExecResult> {

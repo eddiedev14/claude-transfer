@@ -1,10 +1,11 @@
 import { parseArgs } from 'node:util';
 import os from 'node:os';
 import pkg from '../package.json' with { type: 'json' };
-import { loadConfig, requireConfig, resolveSource, toolPaths } from './config';
+import { loadConfig, requireConfig, toolPaths } from './config';
 import { ExitCode, FerryError, isDebug } from './errors';
 import { runSyncConfig } from './features/config';
 import { runInit } from './features/init';
+import { runMenu } from './features/menu';
 import { runSyncPlugins } from './features/plugins';
 import { runSyncRepos } from './features/repos';
 import { runSyncSkills } from './features/skills';
@@ -158,18 +159,20 @@ function safeLoad(paths: ReturnType<typeof toolPaths>) {
   }
 }
 
-/** No subcommand: greet, and run init on first use (spec §4.2 steps 1-2). */
+/** No subcommand: greet, run init on first use, then the menu (spec §4.2). */
 async function runMain(io: CliIO, paths: ReturnType<typeof toolPaths>, theme: ReturnType<typeof createTheme>): Promise<number> {
-  const config = loadConfig(paths);
+  let config = loadConfig(paths);
+  if (!io.isTTY) {
+    if (config === null) throw new FerryError(S.errors.noConfig, { exitCode: ExitCode.blocked, hint: S.errors.noConfigHint });
+    throw new FerryError(S.main.needsTty, { hint: S.main.needsTtyHint });
+  }
   const showMascot = shouldShowMascot({ configMascot: config?.ui.mascot ?? true, env: io.env, isTTY: io.isTTY });
   if (showMascot) io.stdout(`${renderFerry('normal', theme)}\n${greeting()}\n\n`);
 
   if (config === null) {
-    if (!io.isTTY) throw new FerryError(S.errors.noConfig, { exitCode: ExitCode.blocked, hint: S.errors.noConfigHint });
-    return runInit({ paths, env: io.env, home: io.home, theme, showMascot: false });
+    const code = await runInit({ paths, env: io.env, home: io.home, theme, showMascot: false });
+    config = loadConfig(paths);
+    if (code !== ExitCode.ok || config === null) return code;
   }
-  const { alias, source } = resolveSource(config);
-  io.stdout(`${S.main.configured(alias, source.host)}\n${S.main.noMenuYet}\n${S.main.tryInit}\n`);
-  return ExitCode.ok;
+  return runMenu({ config, paths, env: io.env, home: io.home, theme, showMascot, stdout: io.stdout, stderr: io.stderr });
 }
-
