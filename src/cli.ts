@@ -1,9 +1,10 @@
 import { parseArgs } from 'node:util';
 import os from 'node:os';
 import pkg from '../package.json' with { type: 'json' };
-import { loadConfig, resolveSource, toolPaths } from './config';
+import { loadConfig, requireConfig, resolveSource, toolPaths } from './config';
 import { ExitCode, FerryError, isDebug } from './errors';
 import { runInit } from './features/init';
+import { runStatus } from './features/status';
 import { greeting, renderFerry, shouldShowMascot } from './ui/ferry';
 import { S } from './ui/strings';
 import { colorEnabled, createTheme } from './ui/theme';
@@ -101,7 +102,16 @@ async function dispatch(argv: readonly string[], io: CliIO): Promise<number> {
       return runInit({ paths, env: io.env, home: io.home, theme, showMascot });
     }
     case 'status':
-      return notImplemented('status');
+      return runStatus({
+        config: requireConfig(paths),
+        paths,
+        home: io.home,
+        theme,
+        stdout: io.stdout,
+        json: values.json === true,
+        interactive: io.isTTY && values.json !== true,
+        sourceAlias: values.source,
+      });
     case 'sync':
       if (subcommand === undefined || !SYNC_TARGETS.includes(subcommand)) {
         throw new FerryError(S.errors.unknownSyncTarget(subcommand), { hint: S.errors.seeHelp });

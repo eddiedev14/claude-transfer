@@ -532,11 +532,27 @@ def session_info(directory):
     return sessions
 
 
-def memory_file_count(directory):
-    total = 0
-    for _current, _dirs, files in os.walk(os.path.join(directory, "memory"), followlinks=False):
-        total += len(files)
-    return total
+def hash_content(path):
+    digest = hashlib.sha256()
+    try:
+        hash_file_into(digest, path)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def memory_files(directory):
+    """[{name (relative to memory/), hash}] sorted by name."""
+    base = os.path.join(directory, "memory")
+    found = []
+    for current, dirs, files in os.walk(base, followlinks=False):
+        dirs.sort()
+        for name in sorted(files):
+            full = os.path.join(current, name)
+            rel = os.path.relpath(full, base).replace(os.sep, "/")
+            found.append({"name": rel, "hash": hash_content(full)})
+    found.sort(key=lambda item: item["name"])
+    return found
 
 
 def has_git(path):
@@ -568,7 +584,7 @@ def collect_projects(claude_json_paths, with_sizes, excludes):
         else:
             directory_name = None
         directory = os.path.join(CLAUDE_DIR, "projects", directory_name) if directory_name else None
-        memory_files = memory_file_count(directory) if directory else 0
+        memory = memory_files(directory) if directory else []
         project = {
             "path": path,
             "encodedDir": directory_name,
@@ -576,8 +592,9 @@ def collect_projects(claude_json_paths, with_sizes, excludes):
             "isGit": True,
             "git": git_info(path),
             "sessions": session_info(directory) if directory else [],
-            "hasMemory": memory_files > 0,
-            "memoryFiles": memory_files,
+            "hasMemory": len(memory) > 0,
+            "memoryFiles": len(memory),
+            "memory": memory,
             "sizeBytes": None,
             "sizeBytesExcluded": None,
         }

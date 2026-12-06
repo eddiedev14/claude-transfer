@@ -70,7 +70,7 @@ Códigos de salida:
         : `No sé sincronizar «${name}». Usa skills, plugins, config o repos.`,
     seeHelp: 'Usa claude-transfer --help para ver los comandos disponibles.',
     notImplemented: (name: string): string => `«${name}» todavía no está disponible en esta versión.`,
-    notImplementedHint: 'Por ahora solo funciona claude-transfer init.',
+    notImplementedHint: 'Por ahora funcionan claude-transfer init y claude-transfer status.',
     needsTty: 'Este asistente necesita una terminal interactiva.',
     needsTtyHint: 'Ejecuta claude-transfer init desde una terminal, no desde un script ni con la salida redirigida.',
     noConfig: 'Todavía no hay una conexión configurada.',
@@ -93,6 +93,46 @@ Códigos de salida:
     inventorySchema: (got: unknown): string => `El inventario usa el esquema ${String(got)}, que esta versión no entiende.`,
     inventoryHint: 'Actualiza claude-transfer o revisa que python3 (3.8 o superior) funcione en el origen.',
     rsyncDeleteForbidden: 'Ferry nunca borra en el destino: rsync no puede recibir opciones --delete.',
+  },
+
+  status: {
+    connecting: (alias: string): string => `Conectando con ${alias}…`,
+    reading: 'Leyendo el inventario del origen y del destino…',
+    comparing: 'Comparando los repos con el origen…',
+    done: 'Comparación lista',
+    header: (alias: string, srcHome: string, dstHome: string): string =>
+      `Estado: origen ${alias} (${srcHome}) → esta máquina (${dstHome})`,
+    versionDiffer: (src: string, dst: string): string =>
+      `Claude Code difiere: origen ${src}, destino ${dst}. El formato interno puede cambiar entre versiones.`,
+    noChanges: 'sin diferencias',
+    equalCount: (n: number): string => `${n} sin diferencias`,
+    sections: { skills: 'Skills', plugins: 'Plugins', config: 'Configuración', repos: 'Codebases' },
+    empty: 'nada que comparar',
+    skill: { new: 'nueva', outdated: 'desactualizada', equal: 'igual', 'only-dest': 'solo en destino' },
+    file: { new: 'nuevo', different: 'distinto', equal: 'igual' },
+    marketplaceMissing: 'falta el marketplace',
+    plugin: {
+      'not-installed': 'no instalado',
+      version: (src: string | null, dst: string | null): string => `versión distinta (origen ${src ?? '?'}, destino ${dst ?? '?'})`,
+      enablement: (srcEnabled: boolean): string => `habilitado distinto (origen: ${srcEnabled ? 'habilitado' : 'deshabilitado'})`,
+      equal: 'igual',
+    },
+    pluginsUnrecognized:
+      'No reconocí el formato de installed_plugins.json: el estado de los plugins puede estar incompleto.',
+    settingsKeys: (keys: string[]): string => `claves distintas: ${keys.join(', ')}`,
+    mcpMissing: 'falta en el destino',
+    mcpLabel: (name: string): string => `MCP ${name}`,
+    repo: { missing: 'no existe en destino', updated: 'actualizado', outdated: 'desactualizado', divergent: '⚠ divergente' },
+    repoDetails: {
+      sessionsMissing: (n: number): string => `${n} ${n === 1 ? 'sesión falta' : 'sesiones faltan'}`,
+      sessionsOutdated: (n: number): string => `${n} ${n === 1 ? 'sesión atrasada' : 'sesiones atrasadas'}`,
+      sessionsAhead: (n: number): string => `${n} ${n === 1 ? 'sesión avanzó' : 'sesiones avanzaron'} en el destino`,
+      memoryMissing: (n: number): string => `${n} ${n === 1 ? 'archivo de memoria falta' : 'archivos de memoria faltan'}`,
+      memoryDifferent: (n: number): string => `${n} ${n === 1 ? 'archivo de memoria distinto' : 'archivos de memoria distintos'}`,
+      uncommitted: 'con cambios sin commitear en el origen',
+    },
+    columns: { name: 'Nombre', state: 'Estado', detail: 'Detalle' },
+    footer: 'Solo lectura: no escribí nada. Usa claude-transfer sync <skills|plugins|config|repos> para aplicar.',
   },
 
   init: {

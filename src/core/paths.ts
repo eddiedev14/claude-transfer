@@ -33,6 +33,30 @@ export function translateHome(p: string, srcHome: string, dstHome: string): stri
   return p;
 }
 
+/**
+ * Translates every occurrence of srcHome inside free text (a hook command, a
+ * settings string). The match must sit on path boundaries on both sides, so
+ * `/home/ed` does not touch `/home/eddie/x` nor `/mnt/home/ed`.
+ */
+export function translateHomeInText(text: string, srcHome: string, dstHome: string): string {
+  const src = trimTrailingSlashes(srcHome);
+  const dst = trimTrailingSlashes(dstHome);
+  if (src === '' || src === '/' || src === dst) return text;
+  let out = '';
+  let cursor = 0;
+  for (;;) {
+    const at = text.indexOf(src, cursor);
+    if (at === -1) return out + text.slice(cursor);
+    const end = at + src.length;
+    const before = at === 0 ? '' : text.charAt(at - 1);
+    const after = text.charAt(end);
+    const boundaryBefore = before === '' || !/[A-Za-z0-9._/-]/.test(before);
+    const boundaryAfter = after === '' || !/[A-Za-z0-9._-]/.test(after);
+    out += text.slice(cursor, at) + (boundaryBefore && boundaryAfter ? dst : src);
+    cursor = end;
+  }
+}
+
 /** Expands a leading `~` or `~/` using `home` (defaults to the current HOME). */
 export function expandTilde(p: string, home: string = os.homedir()): string {
   if (p === '~') return home;

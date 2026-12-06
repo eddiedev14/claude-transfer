@@ -35,6 +35,7 @@ const ProjectSchema = z.object({
   ),
   hasMemory: z.boolean(),
   memoryFiles: z.number(),
+  memory: z.array(z.object({ name: z.string(), hash: nullableString })).default([]),
   sizeBytes: z.number().nullable(),
   sizeBytesExcluded: z.number().nullable(),
 });
