@@ -75,7 +75,7 @@ describe('cli', () => {
 
   it('commands that are not built yet say so instead of failing mysteriously', async () => {
     const { err, io } = capture();
-    expect(await run(['sync', 'plugins'], io)).toBe(1);
+    expect(await run(['sync', 'repos'], io)).toBe(1);
     expect(err.join('')).toContain('todavía no está disponible');
   });
 

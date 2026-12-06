@@ -129,8 +129,10 @@ function pluginFromEntry(entry: unknown): { scope: string | null; version: strin
 }
 
 /**
- * Tolerant reader of installed_plugins.json. Its schema is NOT verified (risk R1),
- * so several plausible shapes are accepted; M5 replaces this with a real parser.
+ * Reader of installed_plugins.json. Verified shape (R1, Claude Code 2.1.337):
+ * `{ "version": 2, "plugins": { "<name>@<marketplace>": [ { scope, installPath, version, installedAt,
+ * lastUpdated, gitCommitSha } ] } }`, one entry per scope. Other shapes are still accepted so a
+ * format change degrades to "not recognized" instead of failing.
  * Only user-scope plugins count and `@builtin` ones are ignored (spec §7.3).
  * `recognized` is false when the input has content but no plugin could be read.
  */

@@ -39,7 +39,7 @@ describe('status: plugins', () => {
   it('reports the missing marketplace and the plugin that is not installed', () => {
     expect(result.report.plugins.marketplaces).toEqual([{ name: 'acme-market', state: 'missing' }]);
     expect(result.report.plugins.items).toEqual([
-      { id: 'demo-plugin@acme-market', state: 'not-installed', srcVersion: null, dstVersion: null, srcEnabled: true, dstEnabled: false },
+      { id: 'demo-plugin@acme-market', state: 'not-installed', srcVersion: '1.4.0', dstVersion: null, srcEnabled: true, dstEnabled: false },
     ]);
     expect(result.report.plugins.recognized).toBe(true);
   });

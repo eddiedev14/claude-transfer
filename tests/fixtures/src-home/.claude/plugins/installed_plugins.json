@@ -1,1 +1,15 @@
-{ "version": 1, "plugins": { "demo-plugin@acme-market": [{ "scope": "user" }] } }
+{
+  "version": 2,
+  "plugins": {
+    "demo-plugin@acme-market": [
+      {
+        "scope": "user",
+        "installPath": "{{HOME}}/.claude/plugins/cache/acme-market/demo-plugin/1.4.0",
+        "version": "1.4.0",
+        "installedAt": "2026-01-02T03:04:05.678Z",
+        "lastUpdated": "2026-01-03T03:04:05.678Z",
+        "gitCommitSha": "0000000000000000000000000000000000000001"
+      }
+    ]
+  }
+}

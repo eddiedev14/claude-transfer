@@ -5,6 +5,7 @@ import { loadConfig, requireConfig, resolveSource, toolPaths } from './config';
 import { ExitCode, FerryError, isDebug } from './errors';
 import { runSyncConfig } from './features/config';
 import { runInit } from './features/init';
+import { runSyncPlugins } from './features/plugins';
 import { runSyncSkills } from './features/skills';
 import { runStatus } from './features/status';
 import { parseOnly } from './features/sync-common';
@@ -119,9 +120,9 @@ async function dispatch(argv: readonly string[], io: CliIO): Promise<number> {
       if (subcommand === undefined || !SYNC_TARGETS.includes(subcommand)) {
         throw new FerryError(S.errors.unknownSyncTarget(subcommand), { hint: S.errors.seeHelp });
       }
-      if (subcommand !== 'skills' && subcommand !== 'config') return notImplemented(`sync ${subcommand}`);
+      if (subcommand === 'repos') return notImplemented(`sync ${subcommand}`);
       const config = requireConfig(paths);
-      const run = subcommand === 'skills' ? runSyncSkills : runSyncConfig;
+      const run = subcommand === 'skills' ? runSyncSkills : subcommand === 'config' ? runSyncConfig : runSyncPlugins;
       return run({
         config,
         paths,

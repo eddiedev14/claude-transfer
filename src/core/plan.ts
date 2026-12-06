@@ -45,7 +45,7 @@ export function countPlan(plan: Plan<unknown>): PlanCounts {
 }
 
 /** Actions that will write. Divergent ones only run with --force or explicit confirmation. */
-export function runnableActions<Step>(plan: Plan<Step>, options: { force?: boolean } = {}): PlanAction<Step>[] {
+export function runnableActions<A extends PlanAction<unknown>>(plan: { actions: A[] }, options: { force?: boolean } = {}): A[] {
   return plan.actions.filter((a) => a.kind === 'add' || a.kind === 'update' || (a.kind === 'divergent' && options.force === true));
 }
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { FerryError } from '../errors';
+import { parseInstalledPlugins } from './diff';
 import inventoryScript from '../remote/inventory.py';
 import type { Transport } from '../transport/types';
 import { S } from '../ui/strings';
@@ -48,7 +49,7 @@ const InventorySchema = z.object({
   skills: z.array(SkillSchema),
   plugins: z.object({
     marketplaces: z.record(z.string(), z.unknown()),
-    // installed_plugins.json is passed through raw: its schema is unverified (risk R1).
+    // installed_plugins.json is passed through raw and read by parseInstalledPlugins (schema v2 verified, R1).
     installed: z.unknown(),
     enabled: z.record(z.string(), z.unknown()),
   }),
@@ -103,15 +104,7 @@ export async function runInventory(transport: Transport, options: InventoryOptio
   return parsed.data;
 }
 
-/**
- * Best-effort count of installed plugins. installed_plugins.json is unverified
- * (risk R1), so this tolerates several shapes; M5 replaces it with a real parser.
- */
+/** Number of user-scope, non-builtin plugins in installed_plugins.json (same reader as `status`). */
 export function countInstalledPlugins(installed: unknown): number {
-  if (Array.isArray(installed)) return installed.length;
-  if (installed === null || typeof installed !== 'object') return 0;
-  const record = installed as Record<string, unknown>;
-  const nested = record.plugins;
-  if (nested !== null && typeof nested === 'object') return Object.keys(nested).length;
-  return Object.keys(record).filter((key) => key !== 'version').length;
+  return parseInstalledPlugins(installed).plugins.size;
 }

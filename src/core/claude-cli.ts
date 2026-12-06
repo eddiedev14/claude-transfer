@@ -54,4 +54,36 @@ export class ClaudeCli {
   mcpRemove(name: string): Promise<ExecResult> {
     return this.run(['mcp', 'remove', '-s', 'user', name]);
   }
+
+  /** `claude plugin marketplace list --json`: names of the marketplaces configured here, or null if unreadable. */
+  async marketplaceNames(): Promise<string[] | null> {
+    const result = await this.run(['plugin', 'marketplace', 'list', '--json']);
+    if (result.exitCode !== 0) return null;
+    try {
+      const data: unknown = JSON.parse(result.stdout);
+      if (!Array.isArray(data)) return null;
+      return data.flatMap((entry) => (typeof (entry as { name?: unknown })?.name === 'string' ? [(entry as { name: string }).name] : []));
+    } catch {
+      return null;
+    }
+  }
+
+  /** `claude plugin marketplace add <source> --json` (user scope is the default). */
+  marketplaceAdd(source: string): Promise<ExecResult> {
+    return this.run(['plugin', 'marketplace', 'add', source, '--json']);
+  }
+
+  /**
+   * `claude plugin install <id> -s user --json`. Without `acceptSha` it never passes -y: a plugin
+   * that runs a marketplace-declared command is refused and reports it, so a person can see it
+   * first. With `acceptSha` it passes --accept-command for exactly that command.
+   */
+  pluginInstall(id: string, acceptSha?: string): Promise<ExecResult> {
+    return this.run(['plugin', 'install', id, '-s', 'user', '--json', ...(acceptSha === undefined ? [] : ['--accept-command', acceptSha])]);
+  }
+
+  /** `claude plugin enable|disable <id> -s user --json`. */
+  pluginSetEnabled(id: string, enabled: boolean): Promise<ExecResult> {
+    return this.run(['plugin', enabled ? 'enable' : 'disable', id, '-s', 'user', '--json']);
+  }
 }
