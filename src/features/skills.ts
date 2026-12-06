@@ -10,11 +10,8 @@ import { translateHome } from '../core/paths';
 import {
   assertNoDeletions,
   countPlan,
-  lastLine,
-  previewRsync,
   renderPlan,
   runnableActions,
-  type ItemizeSummary,
   type Plan,
   type PlanAction,
 } from '../core/plan';
@@ -29,12 +26,13 @@ import {
   type SyncContext,
   type SyncOverrides,
 } from './sync-common';
+import { rsyncStep, runRsyncStep, stepDetail, type RsyncStep } from './sync-steps';
 
 const LOCK_ITEM = S.skills.lockItem;
 const DEFAULT_LOCK_VERSION = 3;
 
 export type SkillStep =
-  | { type: 'rsync'; from: string; to: string; extraArgs: string[]; preview: ItemizeSummary }
+  | RsyncStep
   | { type: 'symlink'; path: string; target: string }
   | { type: 'lock'; file: string; entries: Record<string, unknown> };
 
@@ -62,16 +60,6 @@ async function probePath(t: Transport, p: string): Promise<PathKind> {
   ]);
   const word = result.stdout.trim();
   return word === 'link' || word === 'dir' || word === 'file' ? word : 'none';
-}
-
-async function rsyncStep(src: Transport, from: string, to: string, extraArgs: string[] = []): Promise<SkillStep> {
-  return { type: 'rsync', from, to, extraArgs, preview: await previewRsync(src, from, to, { extraArgs }) };
-}
-
-function stepDetail(steps: SkillStep[]): string {
-  const added = steps.reduce((n, s) => n + (s.type === 'rsync' ? s.preview.added.length : 0), 0);
-  const updated = steps.reduce((n, s) => n + (s.type === 'rsync' ? s.preview.updated.length : 0), 0);
-  return S.plan.files(added, updated);
 }
 
 async function planOneSkill(
@@ -244,19 +232,9 @@ function mergeLock(session: BackupSession, file: string, entries: Record<string,
 }
 
 async function runStep(src: Transport, session: BackupSession, step: SkillStep): Promise<void> {
-  if (step.type === 'rsync') {
-    mkdirSync(path.dirname(step.to.replace(/\/+$/, '')), { recursive: true });
-    const result = await src.rsyncPull([step.from], step.to, {
-      backupDir: session.rsyncBackupDir(step.to),
-      extraArgs: step.extraArgs,
-    });
-    session.recordRsyncBackups(step.to);
-    if (result.exitCode !== 0) throw new Error(lastLine(result.stderr) || `rsync exit ${result.exitCode}`);
-  } else if (step.type === 'symlink') {
-    replaceSymlink(session, step.path, step.target);
-  } else {
-    mergeLock(session, step.file, step.entries);
-  }
+  if (step.type === 'rsync') await runRsyncStep(src, session, step);
+  else if (step.type === 'symlink') replaceSymlink(session, step.path, step.target);
+  else mergeLock(session, step.file, step.entries);
 }
 
 export interface ExecutionResult {

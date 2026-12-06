@@ -94,7 +94,7 @@ export interface ItemizeSummary {
 const ITEMIZE_LINE = /^([<>ch.])([fdLDS])([.+?A-Za-z ]{9}) (.+)$/;
 
 /** Parses `rsync -n --itemize-changes` output. Directories and attribute-only changes are not counted. */
-export function parseItemize(stdout: string): ItemizeSummary {
+export function parseItemize(stdout: string, options: { contentOnly?: boolean } = {}): ItemizeSummary {
   const summary: ItemizeSummary = { added: [], updated: [], deletions: [] };
   for (const line of stdout.split('\n')) {
     if (line.startsWith('*deleting')) {
@@ -103,8 +103,11 @@ export function parseItemize(stdout: string): ItemizeSummary {
     }
     const match = ITEMIZE_LINE.exec(line);
     if (!match) continue;
-    const [, , type, attrs, rawPath] = match;
+    const [, direction, type, attrs, rawPath] = match;
     if (type === 'd') continue;
+    // With contentOnly, a regular file counts only if rsync would transfer it (`>`/`<`), not when
+    // only its times or permissions would change (typical with --checksum and a different mtime).
+    if (options.contentOnly && type === 'f' && direction !== '>' && direction !== '<') continue;
     const file = (rawPath ?? '').replace(/ -> .*$/, '');
     if (/^\++$/.test((attrs ?? '').trim())) summary.added.push(file);
     else if ((attrs ?? '').replace(/[.\s]/g, '') !== '') summary.updated.push(file);
@@ -121,7 +124,7 @@ export async function previewRsync(
   source: Transport,
   from: string,
   to: string,
-  options: Omit<RsyncOptions, 'dryRun' | 'itemize' | 'backupDir' | 'progress'> = {},
+  { contentOnly, ...options }: Omit<RsyncOptions, 'dryRun' | 'itemize' | 'backupDir' | 'progress'> & { contentOnly?: boolean } = {},
 ): Promise<ItemizeSummary> {
   let dest = to;
   let temp: string | null = null;
@@ -134,7 +137,7 @@ export async function previewRsync(
     if (result.exitCode !== 0) {
       throw new FerryError(S.plan.rsyncFailed(from, lastLine(result.stderr)), { exitCode: ExitCode.error });
     }
-    const summary = parseItemize(result.stdout);
+    const summary = parseItemize(result.stdout, { contentOnly: contentOnly === true });
     if (summary.deletions.length > 0) throw new Error(`rsync dry run reported deletions for ${to}`);
     return summary;
   } finally {

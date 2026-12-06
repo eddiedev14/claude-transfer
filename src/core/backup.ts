@@ -86,6 +86,18 @@ export class BackupSession {
     return true;
   }
 
+  /**
+   * Saves text that has no file of its own in the destination (e.g. one MCP server
+   * definition that lives inside ~/.claude.json) under a logical absolute path.
+   * Mode 600: it may hold real secrets.
+   */
+  saveText(logicalAbs: string, text: string): void {
+    const target = this.pathFor(logicalAbs);
+    mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    writeFileSync(target, text, { mode: 0o600 });
+    this.files.add(logicalAbs);
+  }
+
   /** After an rsync run with `--backup-dir`: registers what rsync moved into the session. */
   recordRsyncBackups(absDir: string): void {
     this.record(absDir, true);

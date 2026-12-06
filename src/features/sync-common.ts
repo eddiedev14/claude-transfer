@@ -35,6 +35,8 @@ export interface SyncOverrides {
   src: Transport;
   dst: Transport;
   lockDeps: LockDeps;
+  /** Path of the destination's `claude` (tests inject a fake); null = not installed. Omit to look it up. */
+  claudeBin?: string | null;
 }
 
 export function parseOnly(value: string | undefined): string[] | null {

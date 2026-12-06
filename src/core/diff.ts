@@ -1,7 +1,8 @@
 import path from 'node:path';
 import type { Inventory, InventoryProject } from './inventory';
 import type { RepoFacts } from './git-state';
-import { translateHome, translateHomeInText } from './paths';
+import { translateHome } from './paths';
+import { mergeSettings } from './settings-merge';
 
 // ------------------------------------------------------------------ types
 
@@ -203,25 +204,18 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(rb).length && keys.every((k) => k in rb && deepEqual(ra[k], rb[k]));
 }
 
-/** Translates srcHome in every string value (keys are left alone). */
-function translateStrings(value: unknown, srcHome: string, dstHome: string): unknown {
-  if (typeof value === 'string') return translateHomeInText(value, srcHome, dstHome);
-  if (Array.isArray(value)) return value.map((v) => translateStrings(v, srcHome, dstHome));
-  const record = asRecord(value);
-  if (record === null) return value;
-  return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, translateStrings(v, srcHome, dstHome)]));
-}
-
 const SETTINGS_PATH = '~/.claude/settings.json';
 
-/** First-level keys of settings.json whose (home-translated) source value differs from the destination's. */
+/**
+ * First-level keys of settings.json that `sync config` would change: the ones whose value
+ * after merging (spec §7.4.2) differs from the destination's. enabledPlugins is excluded.
+ */
 export function diffSettingsKeys(src: Inventory, dst: Inventory): string[] {
   if (src.config.settings === null) return [];
-  const translated = translateStrings(src.config.settings, src.home, dst.home) as Record<string, unknown>;
   const dstSettings = dst.config.settings ?? {};
-  return Object.keys(translated)
-    .filter((key) => key !== 'enabledPlugins')
-    .filter((key) => !(key in dstSettings) || !deepEqual(translated[key], dstSettings[key]))
+  const merged = mergeSettings(src.config.settings, dstSettings, { srcHome: src.home, dstHome: dst.home });
+  return Object.keys(merged)
+    .filter((key) => !(key in dstSettings) || !deepEqual(merged[key], dstSettings[key]))
     .sort();
 }
 
