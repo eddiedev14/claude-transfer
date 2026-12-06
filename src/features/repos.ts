@@ -21,6 +21,7 @@ import type { ToolPaths } from '../config';
 import { classifyRepo, diffRepos, type RepoDiff, type RepoProbe } from '../core/diff';
 import { readRepoFacts } from '../core/git-state';
 import { runInventory, type Inventory, type InventoryProject } from '../core/inventory';
+import { detectDeps, realDepsEnv, runInstall, type DepInstall, type DepsDetection } from '../core/deps';
 import { buildMappings, rewriteTree } from '../core/jsonl-rewrite';
 import { defaultLockDeps } from '../core/lock';
 import { expandTilde, translateHome } from '../core/paths';
@@ -733,13 +734,15 @@ export async function runSyncRepos(ctx: SyncContext, override?: SyncOverrides): 
     }
     for (const skipped of result.skippedSessions) ctx.stdout(`! ${skipped.item}: ${S.repos.sessionsSkipped(skipped.count)}\n`);
     for (const failure of result.failed) ctx.stderr(`✖ ${S.sync.failedItem(failure.item, failure.detail)}\n`);
-    if (result.failed.length > 0) {
-      ctx.stderr(`${S.sync.failures(result.failed.length)}\n`);
-      return ExitCode.error;
-    }
+    if (result.failed.length > 0) ctx.stderr(`${S.sync.failures(result.failed.length)}\n`);
     for (const action of plan.actions) {
       if (result.applied.includes(action.item)) ctx.stdout(`${S.repos.resumeHint(action.dstPath)}\n`);
     }
+
+    // Dependencies (spec §7.5.6): after copying, for the repos that were copied.
+    const copied = plan.actions.filter((a) => result.applied.includes(a.item)).map((a) => ({ name: path.posix.basename(a.dstPath), path: a.dstPath }));
+    const depFailures = ctx.options.noDeps ? 0 : await reinstallDependencies(ctx, copied, override?.processEnv);
+    if (result.failed.length > 0 || depFailures > 0) return ExitCode.error;
     ctx.stdout(`${S.repos.trustNote}\n`);
     if (ctx.showMascot) ctx.stdout(`${renderFerry('celebrating', ctx.theme)}\n${celebration()}\n`);
     return ExitCode.ok;
@@ -749,4 +752,76 @@ export async function runSyncRepos(ctx: SyncContext, override?: SyncOverrides): 
     }
     if (owned) await src.close();
   }
+}
+
+// ------------------------------------------------------------------ dependencies (M7)
+
+/**
+ * Offers to reinstall dependencies in the copied repos (spec §7.5.6). Returns how many installs
+ * failed. With --yes nothing is installed unless --deps was given.
+ */
+export async function reinstallDependencies(
+  ctx: SyncContext,
+  repos: readonly { name: string; path: string }[],
+  processEnv: NodeJS.ProcessEnv = process.env,
+): Promise<number> {
+  const env = realDepsEnv(ctx.home, processEnv);
+  const detections: { name: string; detection: DepsDetection }[] = [];
+  for (const repo of repos) detections.push({ name: repo.name, detection: await detectDeps(repo.path, env) });
+
+  const say = (text: string) => (ctx.interactive ? p.log.info(text) : ctx.stdout(`${text}\n`));
+  const installs: { name: string; install: DepInstall }[] = [];
+  for (const { name, detection } of detections) {
+    for (let i = 0; i < detection.informational.length; i += 1) say(S.deps.requirementsOnly(name));
+    for (const install of detection.installs) {
+      if (install.ignored.length > 0) say(S.deps.ignoredLockfiles(name, install.ignored));
+      if (!install.available) say(S.deps.missingManager(name, install.manager));
+      else installs.push({ name, install });
+    }
+  }
+  if (installs.length === 0) return 0;
+
+  let chosen = installs;
+  if (ctx.interactive) {
+    const answer = await p.multiselect({
+      message: S.deps.selectPrompt,
+      options: installs.map((entry, index) => ({ value: index, label: S.deps.label(entry.name, entry.install.display) })),
+      initialValues: installs.map((_, index) => index),
+      required: false,
+    });
+    if (p.isCancel(answer)) throw new FerryError(S.errors.cancelled, { exitCode: ExitCode.aborted });
+    chosen = (answer as number[]).map((index) => installs[index]!);
+  } else if (ctx.options.deps !== true) {
+    ctx.stdout(`${S.deps.skippedYes(installs.length)}\n`);
+    return 0;
+  }
+
+  let done = 0;
+  let failed = 0;
+  for (const { name, install } of chosen) {
+    const title = S.deps.running(name, install.display);
+    const log = ctx.interactive ? p.taskLog({ title }) : null;
+    if (!log) ctx.stdout(`→ ${title}\n`);
+    const result = await runInstall(install, {
+      home: ctx.home,
+      env: processEnv,
+      onOutput: (chunk) => {
+        if (log) log.message(chunk.trimEnd());
+        else ctx.stdout(chunk);
+      },
+    });
+    if (result.ok) {
+      done += 1;
+      if (log) log.success(S.deps.ok(name));
+      else ctx.stdout(`${S.deps.ok(name)}\n`);
+    } else {
+      failed += 1;
+      const text = S.deps.failed(name, install.display, result.detail);
+      if (log) log.error(text, { showLog: true });
+      else ctx.stderr(`✖ ${text}\n`);
+    }
+  }
+  ctx.stdout(`${S.deps.summary(done, failed)}\n`);
+  if (failed > 0) ctx.stderr(`${S.deps.failures(failed)}\n`);
+  return failed;
 }

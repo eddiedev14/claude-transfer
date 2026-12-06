@@ -16,6 +16,10 @@ export interface SyncOptions {
   force: boolean;
   /** `--repo <source>[=<destination>]` values (repos only). */
   repo?: string[];
+  /** `--deps`: reinstall dependencies without asking, even with --yes (repos only). */
+  deps?: boolean;
+  /** `--no-deps`: do not offer to reinstall dependencies (repos only). */
+  noDeps?: boolean;
   sourceAlias?: string | undefined;
 }
 
@@ -39,6 +43,8 @@ export interface SyncOverrides {
   lockDeps: LockDeps;
   /** Path of the destination's `claude` (tests inject a fake); null = not installed. Omit to look it up. */
   claudeBin?: string | null;
+  /** Environment of the dependency installers (PATH lookup and child processes). Tests inject a fake PATH. */
+  processEnv?: NodeJS.ProcessEnv;
 }
 
 export function parseOnly(value: string | undefined): string[] | null {

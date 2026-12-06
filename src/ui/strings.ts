@@ -274,6 +274,20 @@ Códigos de salida:
     trustNote: 'Claude Code te pedirá confiar en cada carpeta la primera vez que la abras aquí.',
   },
 
+  deps: {
+    selectPrompt: '¿Reinstalo dependencias en…?',
+    label: (repo: string, command: string): string => `${repo} — ${command}`,
+    missingManager: (repo: string, manager: string): string => `${repo}: instala ${manager} para reinstalar sus dependencias (hay un lockfile de ${manager}).`,
+    requirementsOnly: (repo: string): string => `${repo}: tiene requirements.txt; no creo un entorno virtual automáticamente. Créalo e instala a mano.`,
+    ignoredLockfiles: (repo: string, files: string[]): string => `${repo}: ignoro ${files.join(', ')} para no mezclar gestores en el mismo entorno.`,
+    skippedYes: (n: number): string => `${n} ${n === 1 ? 'repo tiene' : 'repos tienen'} dependencias por reinstalar; no lo hice porque usaste --yes. Agrega --deps para hacerlo.`,
+    running: (repo: string, command: string): string => `Reinstalando ${repo}: ${command}`,
+    ok: (repo: string): string => `${repo}: dependencias listas`,
+    failed: (repo: string, command: string, detail: string): string => `${repo}: falló «${command}»${detail ? `\n${detail}` : ''}`,
+    failures: (n: number): string => `${n} ${n === 1 ? 'reinstalación falló' : 'reinstalaciones fallaron'}; el resto siguió. El código ya quedó copiado.`,
+    summary: (done: number, failed: number): string => `Dependencias reinstaladas: ${done}. Con error: ${failed}.`,
+  },
+
   status: {
     connecting: (alias: string): string => `Conectando con ${alias}…`,
     reading: 'Leyendo el inventario del origen y del destino…',

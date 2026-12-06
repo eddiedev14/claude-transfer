@@ -139,6 +139,8 @@ async function dispatch(argv: readonly string[], io: CliIO): Promise<number> {
           only: parseOnly(values.only),
           force: values.force === true,
           repo: values.repo ?? [],
+          deps: values.deps === true,
+          noDeps: values['no-deps'] === true,
           sourceAlias: values.source,
         },
       });
