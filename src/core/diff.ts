@@ -191,7 +191,7 @@ export function diffPlugins(src: Inventory, dst: Inventory): StatusReport['plugi
 
 // ----------------------------------------------------------------- config
 
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a)) {
     return Array.isArray(b) && a.length === b.length && a.every((item, i) => deepEqual(item, b[i]));

@@ -4,7 +4,9 @@ import pkg from '../package.json' with { type: 'json' };
 import { loadConfig, requireConfig, resolveSource, toolPaths } from './config';
 import { ExitCode, FerryError, isDebug } from './errors';
 import { runInit } from './features/init';
+import { runSyncSkills } from './features/skills';
 import { runStatus } from './features/status';
+import { parseOnly } from './features/sync-common';
 import { greeting, renderFerry, shouldShowMascot } from './ui/ferry';
 import { S } from './ui/strings';
 import { colorEnabled, createTheme } from './ui/theme';
@@ -112,11 +114,30 @@ async function dispatch(argv: readonly string[], io: CliIO): Promise<number> {
         interactive: io.isTTY && values.json !== true,
         sourceAlias: values.source,
       });
-    case 'sync':
+    case 'sync': {
       if (subcommand === undefined || !SYNC_TARGETS.includes(subcommand)) {
         throw new FerryError(S.errors.unknownSyncTarget(subcommand), { hint: S.errors.seeHelp });
       }
-      return notImplemented(`sync ${subcommand}`);
+      if (subcommand !== 'skills') return notImplemented(`sync ${subcommand}`);
+      const config = requireConfig(paths);
+      return runSyncSkills({
+        config,
+        paths,
+        home: io.home,
+        theme,
+        stdout: io.stdout,
+        stderr: io.stderr,
+        interactive: io.isTTY && values.yes !== true,
+        showMascot: shouldShowMascot({ configMascot: config.ui.mascot, env: io.env, isTTY: io.isTTY }),
+        options: {
+          yes: values.yes === true,
+          dryRun: values['dry-run'] === true,
+          only: parseOnly(values.only),
+          force: values.force === true,
+          sourceAlias: values.source,
+        },
+      });
+    }
     default:
       throw new FerryError(S.errors.unknownCommand(command), { hint: S.errors.seeHelp });
   }

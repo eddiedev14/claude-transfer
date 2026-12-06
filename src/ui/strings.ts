@@ -95,6 +95,65 @@ Códigos de salida:
     rsyncDeleteForbidden: 'Ferry nunca borra en el destino: rsync no puede recibir opciones --delete.',
   },
 
+  lock: {
+    blocked: (who: string): string => `Claude Code está abierto en esta máquina (${who}); no escribo nada mientras siga abierto.`,
+    blockedHint: 'Cierra Claude Code y vuelve a ejecutar el comando.',
+    ancestors: (who: string): string =>
+      `Ejecutaste claude-transfer desde Claude Code (${who}). Sigo, pero cierra esa sesión antes de usar lo sincronizado.`,
+    prompt: (who: string): string => `Claude Code está abierto aquí (${who}). Ciérralo para poder escribir.`,
+    retry: 'Listo, reintentar',
+    cancel: 'Cancelar',
+  },
+
+  plan: {
+    kinds: { add: 'agregar', update: 'actualizar', skip: 'saltar', divergent: '⚠ divergente' },
+    counts: (add: number, update: number, skip: number, divergent: number): string =>
+      `Plan: ${add} por agregar, ${update} por actualizar, ${skip} por saltar, ${divergent} divergentes. No se borra nada en el destino.`,
+    rsyncFailed: (from: string, detail: string): string => `rsync no pudo leer ${from}${detail ? `: ${detail}` : ''}`,
+    files: (added: number, updated: number): string => `${added} nuevos, ${updated} cambiados`,
+    dryRun: 'Modo --dry-run: no escribí nada.',
+    confirm: '¿Aplico este plan?',
+    needsConfirm: 'Hace falta confirmar el plan y no hay terminal interactiva.',
+    needsConfirmHint: 'Usa --yes para aplicarlo sin preguntar o --dry-run para solo verlo.',
+    nothingToDo: 'Todo está al día: no hay nada que copiar.',
+    noneSelected: 'No elegiste nada. No cambié nada.',
+    unknownItems: (names: string[]): string => `No encuentro en el origen: ${names.join(', ')}.`,
+    unknownItemsHint: 'Revisa los nombres con claude-transfer status.',
+  },
+
+  sync: {
+    connecting: (alias: string): string => `Conectando con ${alias}…`,
+    reading: 'Leyendo el inventario del origen y del destino…',
+    planning: 'Armando el plan…',
+    applying: 'Copiando…',
+    done: 'Listo',
+    backupAt: (dir: string): string => `Respaldo de lo sobrescrito: ${dir}`,
+    backupEmpty: (dir: string): string => `No se sobrescribió nada; sesión de respaldo vacía en ${dir}`,
+    failures: (n: number): string => `${n} ${n === 1 ? 'elemento falló' : 'elementos fallaron'}; el resto se aplicó.`,
+    failedItem: (item: string, detail: string): string => `${item}: ${detail}`,
+    summary: (done: number, skipped: number): string => `Aplicados: ${done}. Saltados: ${skipped}.`,
+  },
+
+  skills: {
+    selectPrompt: 'Skills a sincronizar',
+    labelState: (name: string, state: string): string => `${name} (${state})`,
+    dstIsDir: 'en el destino es un directorio real y el origen es un enlace; no lo reemplazo',
+    dstIsLink: 'en el destino es un enlace y el origen es un directorio real; no lo reemplazo',
+    brokenLink: 'enlace roto en el origen',
+    unreadableLink: 'no pude leer el destino del enlace en el origen',
+    chainedLink: 'el enlace apunta a otro enlace; esa cadena no se replica',
+    outsideHome: 'el enlace apunta fuera de $HOME; copio el contenido como directorio real',
+    upToDate: 'ya está igual',
+    copyDir: 'copia el directorio',
+    copyLink: 'copia el enlace y su destino',
+    recreateLink: (target: string): string => `recrea el enlace hacia ${target} y copia su destino`,
+    copyContent: 'copia el contenido como directorio real',
+    lockEntries: (n: number): string => `${n} ${n === 1 ? 'entrada' : 'entradas'} del lock`,
+    lockUnreadable: 'el lock del destino no es JSON válido; no lo toco',
+    lockItem: '~/.agents/.skill-lock.json',
+    linkNotDir: 'el destino del enlace no es un directorio en el origen',
+  },
+
   status: {
     connecting: (alias: string): string => `Conectando con ${alias}…`,
     reading: 'Leyendo el inventario del origen y del destino…',
